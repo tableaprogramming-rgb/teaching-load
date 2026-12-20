@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { demoData, DEMO_COUNTS } from './demo';
 import { emptyData } from './defaults';
+import { APP_VERSION } from './version';
 import { clearStorage, configFromJson, configToJson, downloadText, loadFromStorage, pickTextFile, saveToStorage, slug } from './files';
 import { syncSchedule, validate } from './scheduler';
 import type { AppData } from './types';
@@ -134,6 +135,7 @@ export default function App() {
       </main>
       <footer className="muted small">
         Saved only in this browser. There is no cloud storage, so use <strong>Save config</strong> to download a copy of your work.
+        <span className="version"> · Version {APP_VERSION} (early preview for feedback)</span>
       </footer>
     </div>
   );

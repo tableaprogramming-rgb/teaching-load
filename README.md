@@ -2,6 +2,8 @@
 
 A browser-only app for a department chair to build a faculty teaching-load schedule.
 
+**Version 0.3.0-alpha** (early preview for feedback). See [CHANGELOG.md](CHANGELOG.md).
+
 ## How it works
 
 0. **Time periods** are set in Settings (for example Period 1 = 7:00–9:00 AM, Period 2 = 9:00–11:00 AM). They apply to every school day and are the basis for subject times and teachers' preferred times.

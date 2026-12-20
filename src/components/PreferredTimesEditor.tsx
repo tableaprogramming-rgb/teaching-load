@@ -101,6 +101,11 @@ export function PreferredTimesEditor({ teacher, settings, onSave, onClose }: Pro
         <div className="modal-foot">
           <span className="muted small">{count === 0 ? 'No preference: any time is fine.' : `${count} period(s) a week`}</span>
           <div className="toolbar">
+            <button
+              onClick={() => setSel(new Map(days.map((d) => [d, new Set<string>(periods.map((p) => p.id))])))}
+            >
+              Select all
+            </button>
             <button onClick={() => setSel(new Map(days.map((d) => [d, new Set<string>()])))}>Clear all</button>
             <button onClick={onClose}>Cancel</button>
             <button className="primary" onClick={() => onSave(blocksFromGrid(sel, settings))}>

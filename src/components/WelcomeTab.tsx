@@ -1,3 +1,5 @@
+import { APP_VERSION } from '../version';
+
 interface Props {
   onDemo: () => void;
   onGo: (tab: 'subjects' | 'rooms' | 'teachers' | 'settings' | 'schedule') => void;
@@ -52,6 +54,9 @@ export function WelcomeTab({ onDemo, onGo }: Props) {
     <section className="welcome">
       <div className="hero">
         <div className="hero-text">
+          <span className="version-badge" title="Early preview: features may still change based on feedback">
+            Version {APP_VERSION}
+          </span>
           <h2>Build your faculty teaching load in minutes, not weeks.</h2>
           <p>
             Preparing teaching loads by hand means matching every scheduled class with a teacher who can handle it, is

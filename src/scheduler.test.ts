@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { importRooms, importSubjects, importTeachers, parseAvailability, parseComponentPrefs, TEMPLATES } from './csv';
+import { formatAvailability, importRooms, importSubjects, importTeachers, parseAvailability, parseComponentPrefs, TEMPLATES } from './csv';
+import { blocksFromGrid, parsePeriodRef, periodsCovered, spanFor } from './periods';
 import { emptyData } from './defaults';
 import { generateSchedule, isPlaced, syncSchedule, teacherOptions, validate } from './scheduler';
 import { formatDaysShort, parseDays, parseTime } from './time';
@@ -106,5 +107,36 @@ describe('scheduler', () => {
     const opts = teacherOptions(data, a);
     expect(opts.length).toBe(data.teachers.length);
     expect(opts[0].qualified).toBe(true);
+  });
+});
+
+describe('time periods', () => {
+  const settings = emptyData().settings;
+  it('reads period names, codes and ranges', () => {
+    expect(parsePeriodRef('P1', settings)).toEqual({ start: 420, end: 540 });
+    expect(parsePeriodRef('Period 2', settings)).toEqual({ start: 540, end: 660 });
+    expect(parsePeriodRef('P1-P3', settings)).toEqual({ start: 420, end: 780 });
+    expect(parsePeriodRef('P99', settings)).toBeNull();
+    expect(spanFor(settings, 540, 780)?.code).toBe('P2-P3');
+    expect(spanFor(settings, 540, 600)).toBeNull();
+  });
+  it('turns a day x period grid into preferred times and back', () => {
+    const grid = new Map([['Mon', new Set(['p1', 'p2', 'p4'])]] as const);
+    const blocks = blocksFromGrid(grid as never, settings);
+    expect(blocks).toEqual([
+      { day: 'Mon', start: 420, end: 660 },
+      { day: 'Mon', start: 780, end: 900 },
+    ]);
+    expect([...periodsCovered(blocks, 'Mon', settings)].sort()).toEqual(['p1', 'p2', 'p4']);
+    expect(formatAvailability(blocks, settings)).toBe('Mon P1-P2, Mon P4');
+  });
+  it('imports subjects by period and warns on times outside the periods', () => {
+    const csv = 'code,title,section,units,days,period\nIT1,One,A,4,MTh,P2\nIT2,Two,A,3,TF,';
+    const { items, errors } = importSubjects(csv + '\n', settings);
+    expect(errors).toEqual([]);
+    expect(items[0]).toMatchObject({ start: 540, end: 660 });
+    const data = emptyData();
+    data.subjects = [{ ...items[0], start: 550, end: 670 }];
+    expect(validate(data).some((i) => i.message.includes('does not match the time periods'))).toBe(true);
   });
 });

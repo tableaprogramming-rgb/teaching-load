@@ -240,7 +240,7 @@ export function ScheduleTab({ data, issues, update }: Props) {
             <h3>
               {selectedTeacher.name}{' '}
               <span className="muted small">
-                Prefers {formatAvailability(selectedTeacher.preferredTimes) || 'any time'}
+                Prefers {formatAvailability(selectedTeacher.preferredTimes, data.settings) || 'any time'}
                 {selectedTeacher.unavailableDays.length > 0 && ` · off ${selectedTeacher.unavailableDays.join(', ')}`}
               </span>
             </h3>

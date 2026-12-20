@@ -6,12 +6,12 @@ interface Props {
 const STEPS: Array<{ title: string; body: string; tab: Parameters<Props['onGo']>[0] }> = [
   {
     title: 'Set up the term',
-    body: 'In Settings, enter your school, department, term and who prepared the schedule. Adjust school days and school hours if yours differ.',
+    body: 'In Settings, enter your school, department, term and who prepared the schedule. Set your school days and the time periods of the day (for example Period 1: 7:00 to 9:00 AM). Subject times and teacher preferred times are picked from these periods.',
     tab: 'settings',
   },
   {
     title: 'Add your subjects',
-    body: 'List the classes you are offering, each with its section, units (contact hours a week), days (MTh, TF or WS) and time. A subject with lecture and laboratory gets one row for each part. Upload a CSV or type them in.',
+    body: 'List the classes you are offering, each with its section, units (contact hours a week), days (MTh, TF or WS) and time period. A subject with lecture and laboratory gets one row for each part. Upload a CSV or type them in.',
     tab: 'subjects',
   },
   {
@@ -21,7 +21,7 @@ const STEPS: Array<{ title: string; body: string; tab: Parameters<Props['onGo']>
   },
   {
     title: 'Add your teachers',
-    body: 'For each teacher, list the subjects they can handle, their preferred times by day (for example Mon/Thu 7:00 AM-12:00 PM), their target units, and whether they prefer the lecture or lab part of a subject.',
+    body: 'For each teacher, list the subjects they can handle, the periods they prefer on each day (ticked on a simple grid), their target units, and whether they prefer the lecture or lab part of a subject.',
     tab: 'teachers',
   },
   {

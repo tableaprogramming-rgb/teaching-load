@@ -1,6 +1,11 @@
-import type { AppData, Settings } from './types';
+import type { AppData, Period, Settings } from './types';
 
 export const DATA_VERSION = 2;
+
+const P = (n: number, sh: number, eh: number): Period => ({ id: `p${n}`, name: `Period ${n}`, start: sh * 60, end: eh * 60 });
+
+/** Two-hour periods from 7:00 AM to 9:00 PM. Edit them in Settings. */
+export const DEFAULT_PERIODS: Period[] = [P(1, 7, 9), P(2, 9, 11), P(3, 11, 13), P(4, 13, 15), P(5, 15, 17), P(6, 17, 19), P(7, 19, 21)];
 
 export const DEFAULT_SETTINGS: Settings = {
   institution: '',
@@ -8,6 +13,7 @@ export const DEFAULT_SETTINGS: Settings = {
   term: '',
   preparedBy: '',
   days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+  periods: DEFAULT_PERIODS,
   dayStart: 7 * 60,
   dayEnd: 21 * 60,
   maxHoursPerDay: 8,
@@ -69,7 +75,11 @@ export function normalizeData(raw: unknown): AppData {
           id: t.id || newId(),
         }))
       : [],
-    settings: { ...base.settings, ...(r.settings ?? {}) },
+    settings: {
+      ...base.settings,
+      ...(r.settings ?? {}),
+      periods: Array.isArray(r.settings?.periods) ? r.settings.periods : base.settings.periods,
+    },
     schedule: r.schedule && Array.isArray(r.schedule.assignments) ? r.schedule : null,
   };
 }

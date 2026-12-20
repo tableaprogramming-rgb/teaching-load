@@ -1,4 +1,5 @@
 import { newId } from './defaults';
+import { schoolWindow, sortedPeriods, spanFor } from './periods';
 import { formatDaysShort, formatRange, overlaps, sortDays } from './time';
 import type { AppData, Assignment, AvailabilityBlock, Day, Issue, Room, Schedule, Settings, Subject, Teacher } from './types';
 
@@ -64,7 +65,10 @@ function mergedBlocks(blocks: AvailabilityBlock[], day: Day): Array<[number, num
 
 export function roomAvailable(room: Room, day: Day, start: number, end: number, settings: Settings): boolean {
   if (room.availability.length === 0)
-    return settings.days.includes(day) && start >= settings.dayStart && end <= settings.dayEnd;
+  {
+    const w = schoolWindow(settings);
+    return settings.days.includes(day) && start >= w.start && end <= w.end;
+  }
   return mergedBlocks(room.availability, day).some(([s, e]) => s <= start && end <= e);
 }
 
@@ -383,6 +387,14 @@ export function validate(data: AppData): Issue[] {
         message: `${classLabel({ subjectCode: s.code, section: s.section, component: s.component })}: ${fmtNum(s.units)} units, but its schedule (${formatDaysShort(s.days)} ${formatRange(s.start, s.end)}) is ${fmtNum(h)} hours a week.`,
       });
   }
+  if (sortedPeriods(settings).length)
+    for (const s of subjects)
+      if (hasTime(s) && !spanFor(settings, s.start, s.end))
+        issues.push({
+          severity: 'warning',
+          subjectCode: s.code,
+          message: `${classLabel({ subjectCode: s.code, section: s.section, component: s.component })}: ${formatRange(s.start, s.end)} does not match the time periods in Settings.`,
+        });
   for (const t of teachers) {
     const unknown = t.subjects.filter((c) => !codes.has(norm(c)));
     if (unknown.length)

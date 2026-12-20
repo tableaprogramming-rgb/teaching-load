@@ -1,7 +1,9 @@
-import { DEFAULT_SETTINGS } from '../defaults';
+import { DEFAULT_SETTINGS, newId } from '../defaults';
+import { sortedPeriods } from '../periods';
+import { fmtNum } from '../scheduler';
 import { ask } from '../dialog';
 import { parseTime, toInputTime } from '../time';
-import { ALL_DAYS, type AppData, type Settings } from '../types';
+import { ALL_DAYS, type AppData, type Period, type Settings } from '../types';
 import { DayChips, NumberInput, toggle } from './common';
 
 interface Props {
@@ -12,6 +14,8 @@ interface Props {
 export function SettingsTab({ data, update }: Props) {
   const s = data.settings;
   const set = (patch: Partial<Settings>) => update((d) => ({ ...d, settings: { ...d.settings, ...patch } }));
+  const setPeriod = (id: string, patch: Partial<Period>) =>
+    set({ periods: s.periods.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
 
   return (
     <section className="settings">
@@ -60,35 +64,99 @@ export function SettingsTab({ data, update }: Props) {
       </div>
 
       <div className="card">
-        <h3>School days and hours</h3>
+        <h3>School days</h3>
         <DayChips
           days={ALL_DAYS}
           selected={s.days}
           onToggle={(d) => set({ days: ALL_DAYS.filter((x) => toggle(s.days, d).includes(x)) })}
         />
+      </div>
+
+      <div className="card">
+        <h3>Time periods</h3>
         <p className="muted small">
-          Rooms with no availability listed are open during these hours. The weekly grids show this range.
+          The periods of the school day. Each class's time and each teacher's preferred times are picked from these,
+          and rooms with no availability listed are open from the first period to the last. In CSV files you can refer
+          to them as P1, P2, … (in time order) or by name, and to back-to-back periods as P1-P2.
         </p>
-        <div className="period-row">
-          <strong>Open</strong>
-          <input
-            type="time"
-            value={toInputTime(s.dayStart)}
-            onChange={(e) => {
-              const v = parseTime(e.target.value);
-              if (v != null) set({ dayStart: v });
+        <table className="grid-table periods-table">
+          <thead>
+            <tr>
+              <th>Code</th>
+              <th>Name</th>
+              <th>Start</th>
+              <th>End</th>
+              <th>Length</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {s.periods.map((p) => {
+              const sorted = sortedPeriods(s);
+              const idx = sorted.findIndex((x) => x.id === p.id);
+              const overlap = s.periods.some((o) => o.id !== p.id && o.start < p.end && p.start < o.end);
+              const bad = p.end <= p.start || overlap;
+              return (
+                <tr key={p.id}>
+                  <td className="muted">{idx >= 0 ? `P${idx + 1}` : '—'}</td>
+                  <td>
+                    <input value={p.name} onChange={(e) => setPeriod(p.id, { name: e.target.value })} />
+                  </td>
+                  <td>
+                    <input
+                      type="time"
+                      className={bad ? 'invalid' : ''}
+                      value={toInputTime(p.start)}
+                      onChange={(e) => {
+                        const v = parseTime(e.target.value);
+                        if (v != null) setPeriod(p.id, { start: v });
+                      }}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="time"
+                      className={bad ? 'invalid' : ''}
+                      value={toInputTime(p.end)}
+                      onChange={(e) => {
+                        const v = parseTime(e.target.value);
+                        if (v != null) setPeriod(p.id, { end: v });
+                      }}
+                    />
+                  </td>
+                  <td className={bad ? 'bad small' : 'muted small'}>
+                    {p.end <= p.start ? 'ends before it starts' : overlap ? 'overlaps another period' : `${fmtNum((p.end - p.start) / 60)} h`}
+                  </td>
+                  <td>
+                    <button className="icon" title="Remove" onClick={() => set({ periods: s.periods.filter((x) => x.id !== p.id) })}>
+                      ✕
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <div className="toolbar" style={{ marginTop: 10 }}>
+          <button
+            onClick={() => {
+              const sorted = sortedPeriods(s);
+              const last = sorted[sorted.length - 1];
+              const len = last ? last.end - last.start : 120;
+              const start = last ? last.end : 7 * 60;
+              set({
+                periods: [...s.periods, { id: newId(), name: `Period ${s.periods.length + 1}`, start, end: Math.min(start + len, 24 * 60) }],
+              });
             }}
-          />
-          <span>to</span>
-          <input
-            type="time"
-            value={toInputTime(s.dayEnd)}
-            onChange={(e) => {
-              const v = parseTime(e.target.value);
-              if (v != null) set({ dayEnd: v });
-            }}
-          />
+          >
+            + Add period
+          </button>
+          <button onClick={() => set({ periods: [...s.periods].sort((a, b) => a.start - b.start) })}>Sort by time</button>
         </div>
+        <p className="muted small">
+          Changing a period does not move classes that already use its old times; they will show a warning until you
+          pick a period for them again.
+        </p>
       </div>
 
       <div className="card">

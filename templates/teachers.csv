@@ -1,0 +1,7 @@
+name,subjects,preferred_time,max_hours,unavailable_days
+"Santos, Maria",IT101;IT102;IT102L,morning,24,
+"Reyes, Jose",IT102;IT102L;IT201;IT201L,morning;afternoon,24,Sat
+"Cruz, Ana",IT202;IT202L;IT301;IT301L,afternoon,21,
+"Garcia, Paolo",IT301;IT301L;IT302;IT401,evening,18,
+"Lim, Grace",GE101,morning;afternoon,24,
+"Torres, Mark",IT101;IT302;IT202,evening,12,Wed

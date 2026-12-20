@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in the app doesn't work as expected.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Sorry something went wrong. The details below help us fix it quickly.
+        Please don't include private information such as teachers' personal details.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you expect to see instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What did you click or upload, in order?
+      placeholder: |
+        1. Load demo data
+        2. Go to the Schedule tab
+        3. Click Assign teachers
+        4. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Shown at the bottom of the app and on the Welcome tab, e.g. 0.4.0-alpha.
+    validations:
+      required: true
+  - type: dropdown
+    id: browser
+    attributes:
+      label: Browser
+      options:
+        - Chrome
+        - Edge
+        - Safari
+        - Firefox
+        - Other
+  - type: textarea
+    id: files
+    attributes:
+      label: Screenshots or files
+      description: Optional. Drag in a screenshot, or a CSV or config file with personal details removed.

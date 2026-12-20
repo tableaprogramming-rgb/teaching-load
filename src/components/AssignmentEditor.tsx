@@ -1,8 +1,7 @@
 import { useMemo, useState } from 'react';
-import { fmtHours, qualifiedTeachers, roomsOfType, sessionMinutes, suggestSlots, teacherMinutes, validate } from '../scheduler';
-import { formatDaysShort, formatRange, parseTime, sortDays, toInputTime } from '../time';
+import { classLabel, fmtNum, freeRooms, roomTypeLabel, teacherOptions, validate } from '../scheduler';
+import { formatDaysShort, formatRange } from '../time';
 import type { AppData, Assignment } from '../types';
-import { DayChips, toggle } from './common';
 
 interface Props {
   data: AppData;
@@ -13,14 +12,8 @@ interface Props {
 
 export function AssignmentEditor({ data, assignment, onSave, onClose }: Props) {
   const [draft, setDraft] = useState<Assignment>({ ...assignment });
-  const subject = data.subjects.find((s) => s.code.toLowerCase() === assignment.subjectCode.toLowerCase());
-  const duration = subject ? sessionMinutes(subject, data.settings) : 90;
-  const qualified = qualifiedTeachers(data.teachers, assignment.subjectCode);
-  const others = data.teachers.filter((t) => !qualified.includes(t));
-  const matchingRooms = subject ? roomsOfType(data.rooms, subject.roomType) : [];
-  const otherRooms = data.rooms.filter((r) => !matchingRooms.includes(r));
+  const subject = data.subjects.find((s) => s.id === assignment.subjectId);
 
-  // Validate the whole schedule with this draft in place, then keep issues about this class.
   const draftData: AppData = useMemo(
     () => ({
       ...data,
@@ -31,30 +24,30 @@ export function AssignmentEditor({ data, assignment, onSave, onClose }: Props) {
     }),
     [data, draft],
   );
-  const issues = useMemo(
-    () => validate(draftData).filter((i) => i.assignmentId === draft.id),
-    [draftData, draft.id],
-  );
-  const suggestions = useMemo(() => suggestSlots(data, assignment), [data, assignment]);
-  const teacherById = new Map(data.teachers.map((t) => [t.id, t]));
-  const roomById = new Map(data.rooms.map((r) => [r.id, r]));
+  const issues = useMemo(() => {
+    const all = validate(draftData);
+    return all.filter((i) => i.assignmentId === draft.id || (draft.teacherId && i.teacherId === draft.teacherId && /overloaded/.test(i.message)));
+  }, [draftData, draft.id, draft.teacherId]);
+  const options = useMemo(() => teacherOptions(data, assignment), [data, assignment]);
+  const rooms = useMemo(() => freeRooms(data, assignment), [data, assignment]);
+  const otherRooms = data.rooms.filter((r) => !rooms.includes(r));
 
-  // Any manual change locks the class so regenerating won't move it (the checkbox can undo that).
+  // Any manual change locks the class so regenerating won't change it (the checkbox can undo that).
   const set = (patch: Partial<Assignment>) => setDraft((d) => ({ ...d, locked: true, ...patch }));
+  const target = (id: string | null) => data.teachers.find((t) => t.id === id)?.targetUnits ?? 0;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
-            <h3>
-              {assignment.subjectCode}-{assignment.section}
-            </h3>
+            <h3>{classLabel(assignment)}</h3>
             <div className="muted small">
-              {subject?.title} · {subject?.hoursPerWeek} h/wk in {subject?.meetingsPerWeek} meeting(s) of{' '}
-              {fmtHours(duration)} h · {subject?.roomType}
+              {subject?.title} · {fmtNum(assignment.units)} units · {formatDaysShort(assignment.days)}{' '}
+              {formatRange(assignment.start, assignment.end)} · needs a {roomTypeLabel(assignment)} room
               {subject?.group ? ` · ${subject.group}-${assignment.section}` : ''}
             </div>
+            <div className="muted small">The day and time come from the Subjects tab.</div>
           </div>
           <button className="icon" onClick={onClose}>
             ✕
@@ -69,72 +62,46 @@ export function AssignmentEditor({ data, assignment, onSave, onClose }: Props) {
             <select value={draft.teacherId ?? ''} onChange={(e) => set({ teacherId: e.target.value || null })}>
               <option value="">— none —</option>
               <optgroup label="Can teach this subject">
-                {qualified.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} ({fmtHours(teacherMinutes(data.schedule, t.id))}/{t.maxHours} h)
-                  </option>
-                ))}
-              </optgroup>
-              {others.length > 0 && (
-                <optgroup label="Other teachers">
-                  {others.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
+                {options
+                  .filter((o) => o.qualified)
+                  .map((o) => (
+                    <option key={o.teacher.id} value={o.teacher.id}>
+                      {o.teacher.name} ({fmtNum(o.units)}/{fmtNum(o.teacher.targetUnits)} units)
+                      {o.free ? '' : ` – ${o.reason}`}
                     </option>
                   ))}
-                </optgroup>
-              )}
+              </optgroup>
+              <optgroup label="Other teachers">
+                {options
+                  .filter((o) => !o.qualified)
+                  .map((o) => (
+                    <option key={o.teacher.id} value={o.teacher.id}>
+                      {o.teacher.name}
+                    </option>
+                  ))}
+              </optgroup>
             </select>
           </label>
           <label>
             Room
             <select value={draft.roomId ?? ''} onChange={(e) => set({ roomId: e.target.value || null })}>
               <option value="">— none —</option>
-              <optgroup label={`${subject?.roomType ?? 'Matching'} rooms`}>
-                {matchingRooms.map((r) => (
+              <optgroup label={`Free ${roomTypeLabel(assignment)} rooms`}>
+                {rooms.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.name}
                   </option>
                 ))}
               </optgroup>
-              {otherRooms.length > 0 && (
-                <optgroup label="Other rooms">
-                  {otherRooms.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name} ({r.type})
-                    </option>
-                  ))}
-                </optgroup>
-              )}
+              <optgroup label="Other rooms">
+                {otherRooms.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name} ({r.type})
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </label>
-          <label>
-            Start
-            <input
-              type="time"
-              value={toInputTime(draft.start)}
-              onChange={(e) => {
-                const v = parseTime(e.target.value);
-                set({ start: v, end: v == null ? null : v + (draft.start != null && draft.end != null ? draft.end - draft.start : duration) });
-              }}
-            />
-          </label>
-          <label>
-            End
-            <input
-              type="time"
-              value={toInputTime(draft.end)}
-              onChange={(e) => set({ end: parseTime(e.target.value) })}
-            />
-          </label>
-        </div>
-        <div className="field">
-          <span>Days</span>
-          <DayChips
-            days={data.settings.days}
-            selected={draft.days}
-            onToggle={(d) => set({ days: sortDays(toggle(draft.days, d)) })}
-          />
         </div>
 
         <div className="issues-mini">
@@ -147,43 +114,46 @@ export function AssignmentEditor({ data, assignment, onSave, onClose }: Props) {
               </div>
             ))
           )}
+          {draft.teacherId && (
+            <div className="muted small">
+              Load with this class:{' '}
+              {fmtNum(
+                (options.find((o) => o.teacher.id === draft.teacherId)?.units ?? 0) + assignment.units,
+              )}{' '}
+              of {fmtNum(target(draft.teacherId))} target units.
+            </div>
+          )}
         </div>
 
-        <details className="suggestions" open={!assignment.teacherId || !assignment.roomId || assignment.start == null}>
-          <summary>Free slots that fit ({suggestions.length})</summary>
-          {suggestions.length === 0 ? (
-            <p className="muted small">
-              No conflict-free slot exists with the current teachers and rooms. Consider adding a qualified teacher,
-              opening another room, or moving another class.
-            </p>
-          ) : (
-            <table className="mini-table">
-              <tbody>
-                {suggestions.map((s, k) => (
-                  <tr key={k}>
-                    <td>{teacherById.get(s.teacherId)?.name}</td>
-                    <td>{formatDaysShort(s.days)}</td>
-                    <td className="nowrap">{formatRange(s.start, s.end)}</td>
-                    <td>{roomById.get(s.roomId)?.name}</td>
+        <details className="suggestions" open={!assignment.teacherId}>
+          <summary>Qualified teachers ({options.filter((o) => o.qualified).length})</summary>
+          <table className="mini-table">
+            <tbody>
+              {options
+                .filter((o) => o.qualified)
+                .map((o) => (
+                  <tr key={o.teacher.id}>
+                    <td>{o.teacher.name}</td>
+                    <td className="nowrap">
+                      {fmtNum(o.units)}/{fmtNum(o.teacher.targetUnits)} units
+                    </td>
                     <td className="small">
-                      {!s.preferred && <span className="warn">outside preferred time </span>}
-                      {s.overLoad && <span className="bad">over max load</span>}
+                      {o.free ? <span className="ok">free</span> : <span className={o.reason.includes('busy') ? 'bad' : 'warn'}>{o.reason}</span>}
+                      {!o.preferred && <span className="warn"> · outside preferred times</span>}
+                      {o.prefersOther && <span className="warn"> · prefers the other part</span>}
                     </td>
                     <td>
-                      <button
-                        className="small-btn"
-                        onClick={() =>
-                          set({ teacherId: s.teacherId, roomId: s.roomId, days: s.days, start: s.start, end: s.end })
-                        }
-                      >
+                      <button className="small-btn" onClick={() => set({ teacherId: o.teacher.id })}>
                         Use
                       </button>
                     </td>
                   </tr>
                 ))}
-              </tbody>
-            </table>
-          )}
+            </tbody>
+          </table>
+          <p className="muted small">
+            "Would go over target units" can still be chosen: the teacher will show as overloaded.
+          </p>
         </details>
 
         <div className="modal-foot">
@@ -192,13 +162,7 @@ export function AssignmentEditor({ data, assignment, onSave, onClose }: Props) {
             Lock (keep this when regenerating)
           </label>
           <div className="toolbar">
-            <button
-              onClick={() =>
-                set({ teacherId: null, roomId: null, days: [], start: null, end: null, locked: false })
-              }
-            >
-              Unschedule
-            </button>
+            <button onClick={() => set({ teacherId: null, locked: false })}>Remove teacher</button>
             <button onClick={onClose}>Cancel</button>
             <button className="primary" onClick={() => onSave({ ...draft, note: undefined })}>
               Save

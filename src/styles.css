@@ -816,3 +816,39 @@ button.demo {
   color: var(--accent);
   font-weight: 600;
 }
+
+.save-note {
+  background: var(--warn-soft);
+  border: 1px solid #fcd34d;
+  border-left: 6px solid #f59e0b;
+  border-radius: var(--radius);
+  padding: 16px 20px;
+  margin-bottom: 28px;
+  line-height: 1.55;
+}
+.save-note strong:first-child {
+  font-size: 16px;
+}
+.save-note p {
+  margin: 6px 0 0;
+}
+.num-s {
+  width: 64px;
+}
+.w-sec {
+  width: 56px;
+}
+.w-days {
+  width: 64px;
+}
+.w-pref {
+  width: 150px;
+}
+input.filter {
+  width: min(420px, 100%);
+  margin-bottom: 10px;
+}
+select.invalid {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+}

@@ -852,3 +852,46 @@ select.invalid {
   border-color: var(--bad);
   background: var(--bad-soft);
 }
+
+.custom-time {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+.custom-time input {
+  width: 110px;
+}
+.periods-table {
+  max-width: 720px;
+  margin-top: 8px;
+}
+.pref-btn {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-width: 220px;
+  text-align: left;
+  font-size: 13px;
+}
+.pref-edit {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.pref-grid {
+  border-collapse: collapse;
+  width: 100%;
+}
+.pref-grid th,
+.pref-grid td {
+  padding: 6px 8px;
+  text-align: center;
+  border-bottom: 1px solid #f0f1f3;
+  font-weight: 500;
+}
+.pref-grid td input {
+  width: 20px;
+  height: 20px;
+  cursor: pointer;
+}

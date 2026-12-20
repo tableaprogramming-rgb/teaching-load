@@ -4,7 +4,8 @@ import { newId } from '../defaults';
 import { ask } from '../dialog';
 import { downloadText, pickTextFile } from '../files';
 import { fmtNum, qualifiedTeachers, scheduledHours } from '../scheduler';
-import { formatDaysShort, parseDays, parseTime, toInputTime } from '../time';
+import { periodSpans, spanFor } from '../periods';
+import { formatDaysShort, formatTime, parseDays, parseTime, toInputTime } from '../time';
 import type { AppData, Component, Subject } from '../types';
 import { CommitInput, Empty, ImportNotice, NumberInput, Toolbar, type ImportReport } from './common';
 
@@ -17,6 +18,8 @@ export function SubjectsTab({ data, update }: Props) {
   const [report, setReport] = useState<ImportReport | null>(null);
   const [filter, setFilter] = useState('');
   const [dayErrors, setDayErrors] = useState<Record<string, boolean>>({});
+  const [custom, setCustom] = useState<Record<string, boolean>>({});
+  const spans = periodSpans(data.settings);
 
   const setSubject = (id: string, patch: Partial<Subject>) =>
     update((d) => ({ ...d, subjects: d.subjects.map((s) => (s.id === id ? { ...s, ...patch } : s)) }));
@@ -59,7 +62,7 @@ export function SubjectsTab({ data, update }: Props) {
         <Toolbar>
           <button onClick={onImport}>Import CSV</button>
           <button onClick={() => downloadText(TEMPLATES.subjects, 'subjects-template.csv')}>Template</button>
-          <button disabled={!data.subjects.length} onClick={() => downloadText(exportSubjects(data.subjects), 'subjects.csv')}>
+          <button disabled={!data.subjects.length} onClick={() => downloadText(exportSubjects(data.subjects, data.settings), 'subjects.csv')}>
             Export CSV
           </button>
           <button
@@ -100,9 +103,10 @@ export function SubjectsTab({ data, update }: Props) {
       <ImportNotice report={report} onClose={() => setReport(null)} />
       <p className="hint">
         Each row is a class that already has its schedule. CSV columns:{' '}
-        <code>code, title, section, type, units, days, start, end, room, group</code>. <strong>Units</strong> are contact
+        <code>code, title, section, type, units, days, period, room, group</code>. <strong>Units</strong> are contact
         hours per week. <strong>Days</strong> follow 2 meetings a week: <code>MTh</code>, <code>TF</code> or{' '}
-        <code>WS</code>. A subject with a lecture and a laboratory gets two rows with the same code and section, type{' '}
+        <code>WS</code>. <strong>Period</strong> is one of the time periods in Settings, as <code>P1</code> or a run
+        like <code>P2-P3</code> (or give <code>start</code> and <code>end</code> times instead). A subject with a lecture and a laboratory gets two rows with the same code and section, type{' '}
         <code>Lec</code> and <code>Lab</code>, each with its own time; they can go to different teachers. Leave{' '}
         <strong>room</strong> blank to let the app pick one. <strong>Group</strong> (e.g. BSIT-1) is optional and flags
         overlapping classes for the same block of students.
@@ -128,8 +132,7 @@ export function SubjectsTab({ data, update }: Props) {
                 <th>Lec/Lab</th>
                 <th>Units</th>
                 <th>Days</th>
-                <th>Start</th>
-                <th>End</th>
+                <th>Period</th>
                 <th>Room</th>
                 <th>Group</th>
                 <th>Teachers</th>
@@ -141,6 +144,8 @@ export function SubjectsTab({ data, update }: Props) {
                 const qn = qualifiedTeachers(data.teachers, s.code);
                 const hours = scheduledHours(s);
                 const mismatch = hours > 0 && Math.abs(hours - s.units) > 0.01;
+                const span = spanFor(data.settings, s.start, s.end);
+                const hasTimes = s.start != null || s.end != null;
                 const roomKnown = !s.room || data.rooms.some((r) => r.name.toLowerCase() === s.room.toLowerCase());
                 return (
                   <tr key={s.id}>
@@ -188,23 +193,40 @@ export function SubjectsTab({ data, update }: Props) {
                         }}
                       />
                     </td>
-                    <td>
-                      <input
-                        type="time"
-                        value={toInputTime(s.start)}
+                    <td className="nowrap">
+                      <select
+                        className={span || !hasTimes ? '' : 'invalid'}
+                        value={span ? span.code : hasTimes || custom[s.id] ? 'custom' : ''}
                         onChange={(e) => {
-                          const start = parseTime(e.target.value);
-                          const len = s.start != null && s.end != null ? s.end - s.start : null;
-                          setSubject(s.id, { start, end: start != null && len ? start + len : s.end });
+                          const v = e.target.value;
+                          if (v === 'custom') return setCustom((c) => ({ ...c, [s.id]: true }));
+                          setCustom((c) => ({ ...c, [s.id]: false }));
+                          const sp = spans.find((x) => x.code === v);
+                          setSubject(s.id, { start: sp?.start ?? null, end: sp?.end ?? null });
                         }}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="time"
-                        value={toInputTime(s.end)}
-                        onChange={(e) => setSubject(s.id, { end: parseTime(e.target.value) })}
-                      />
+                      >
+                        <option value="">— pick —</option>
+                        {spans.map((sp) => (
+                          <option key={sp.code} value={sp.code}>
+                            {sp.label} · {formatTime(sp.start)}–{formatTime(sp.end)}
+                          </option>
+                        ))}
+                        <option value="custom">Custom time…</option>
+                      </select>
+                      {!span && (hasTimes || custom[s.id]) && (
+                        <div className="custom-time">
+                          <input
+                            type="time"
+                            value={toInputTime(s.start)}
+                            onChange={(e) => setSubject(s.id, { start: parseTime(e.target.value) })}
+                          />
+                          <input
+                            type="time"
+                            value={toInputTime(s.end)}
+                            onChange={(e) => setSubject(s.id, { end: parseTime(e.target.value) })}
+                          />
+                        </div>
+                      )}
                     </td>
                     <td>
                       <select

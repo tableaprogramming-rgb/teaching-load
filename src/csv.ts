@@ -1,5 +1,6 @@
 import Papa from 'papaparse';
 import { newId } from './defaults';
+import { parsePeriodRef, schoolWindow, spanFor } from './periods';
 import { formatDaysShort, formatTime, parseDays, parseTime } from './time';
 import type { AvailabilityBlock, Component, Day, Room, Settings, Subject, Teacher } from './types';
 
@@ -55,7 +56,7 @@ export function parseComponent(v: string): Component | null {
   return null;
 }
 
-export const SUBJECT_COLUMNS = ['code', 'title', 'section', 'type', 'units', 'days', 'start', 'end', 'room', 'group'];
+export const SUBJECT_COLUMNS = ['code', 'title', 'section', 'type', 'units', 'days', 'period', 'start', 'end', 'room', 'group'];
 
 export function importSubjects(text: string, settings: Settings): ImportResult<Subject> {
   const { rows, errors } = parseRows(text);
@@ -78,10 +79,16 @@ export function importSubjects(text: string, settings: Settings): ImportResult<S
     const daysRaw = pick(row, 'days', 'day', 'schedule_days');
     const days = daysRaw ? parseDays(daysRaw, settings.days) : [];
     if (days === null) errors.push(`Row ${line} (${code}): could not read days "${daysRaw}".`);
+    const periodRaw = pick(row, 'period', 'periods', 'time_period');
     const startRaw = pick(row, 'start', 'start_time', 'from', 'time_start');
     const endRaw = pick(row, 'end', 'end_time', 'to', 'time_end');
-    const start = startRaw ? parseTime(startRaw) : null;
-    const end = endRaw ? parseTime(endRaw) : null;
+    let start = startRaw ? parseTime(startRaw) : null;
+    let end = endRaw ? parseTime(endRaw) : null;
+    if (periodRaw && !startRaw && !endRaw) {
+      const r = parsePeriodRef(periodRaw, settings);
+      if (r) ({ start, end } = r);
+      else errors.push(`Row ${line} (${code}): period "${periodRaw}" is not one of the periods in Settings.`);
+    }
     if ((startRaw && start == null) || (endRaw && end == null) || (start != null && end != null && end <= start))
       errors.push(`Row ${line} (${code}): invalid time "${startRaw}" to "${endRaw}".`);
     items.push({
@@ -101,9 +108,10 @@ export function importSubjects(text: string, settings: Settings): ImportResult<S
   return { items, errors };
 }
 
-export function exportSubjects(subjects: Subject[]): string {
+export function exportSubjects(subjects: Subject[], settings: Settings): string {
   return Papa.unparse(
     subjects.map((s) => ({
+      period: spanFor(settings, s.start, s.end)?.code ?? '',
       code: s.code,
       title: s.title,
       section: s.section,
@@ -153,8 +161,8 @@ export function importRooms(text: string, settings: Settings): ImportResult<Room
     const endRaw = pick(row, 'end', 'to', 'end_time', 'available_to');
     if (!daysRaw && !startRaw && !endRaw) return; // no restriction: always available
     const days = daysRaw ? parseDays(daysRaw, settings.days) : [...settings.days];
-    const start = startRaw ? parseTime(startRaw) : settings.dayStart;
-    const end = endRaw ? parseTime(endRaw) : settings.dayEnd;
+    const start = startRaw ? parseTime(startRaw) : schoolWindow(settings).start;
+    const end = endRaw ? parseTime(endRaw) : schoolWindow(settings).end;
     if (!days) {
       errors.push(`Row ${line} (${name}): could not read days "${daysRaw}".`);
       return;
@@ -248,12 +256,12 @@ export function importTeachers(text: string, settings: Settings): ImportResult<T
   return { items, errors };
 }
 
-export function exportTeachers(teachers: Teacher[]): string {
+export function exportTeachers(teachers: Teacher[], settings: Settings): string {
   return Papa.unparse(
     teachers.map((t) => ({
       name: t.name,
       subjects: t.subjects.join(';'),
-      preferred_times: formatAvailability(t.preferredTimes),
+      preferred_times: formatAvailability(t.preferredTimes, settings),
       target_units: t.targetUnits,
       lec_lab_preference: formatComponentPrefs(t.componentPrefs),
       unavailable_days: t.unavailableDays.join(';'),
@@ -282,26 +290,26 @@ export function mergeByKey<T extends { id: string }>(existing: T[], incoming: T[
 // ---------------------------------------------------------------------------
 
 export const TEMPLATES = {
-  subjects: `code,title,section,type,units,days,start,end,room,group
-IT101,Introduction to Computing,A,,3,MTh,7:30 AM,9:00 AM,,BSIT-1
-IT102,Computer Programming 1,A,Lec,2,MTh,9:00 AM,10:00 AM,,BSIT-1
-IT102,Computer Programming 1,A,Lab,4,MTh,1:00 PM,3:00 PM,Lab A,BSIT-1
-GE101,Understanding the Self,A,,3,TF,7:30 AM,9:00 AM,,BSIT-1
-IT101,Introduction to Computing,B,,3,TF,9:00 AM,10:30 AM,,BSIT-1
-IT102,Computer Programming 1,B,Lec,2,TF,10:30 AM,11:30 AM,,BSIT-1
-IT102,Computer Programming 1,B,Lab,4,TF,1:00 PM,3:00 PM,,BSIT-1
-GE101,Understanding the Self,B,,3,WS,8:00 AM,9:30 AM,,BSIT-1
+  subjects: `code,title,section,type,units,days,period,start,end,room,group
+IT101,Introduction to Computing,A,,4,MTh,P1,,,,BSIT-1
+IT102,Computer Programming 1,A,Lec,4,MTh,P2,,,,BSIT-1
+IT102,Computer Programming 1,A,Lab,4,MTh,P4,,,Lab A,BSIT-1
+GE101,Understanding the Self,A,,4,TF,P1,,,,BSIT-1
+IT101,Introduction to Computing,B,,4,TF,P2,,,,BSIT-1
+IT102,Computer Programming 1,B,Lec,4,TF,P3,,,,BSIT-1
+IT102,Computer Programming 1,B,Lab,4,TF,P4,,,,BSIT-1
+GE101,Understanding the Self,B,,4,WS,P1,,,,BSIT-1
 `,
   rooms: `room,type,capacity,days,start,end
 Rm 301,Lecture,40,Mon-Sat,7:00 AM,9:00 PM
 Rm 302,Lecture,40,Mon-Fri,7:00 AM,5:00 PM
 Lab A,Lab,30,Mon-Sat,7:00 AM,9:00 PM
-Lab B,Lab,30,Mon-Fri,8:00 AM,5:00 PM
+Lab B,Lab,30,Mon-Fri,7:00 AM,5:00 PM
 `,
   teachers: `name,subjects,preferred_times,target_units,lec_lab_preference,unavailable_days
-"Santos, Maria",IT101;IT102,"Mon/Thu 7:00 AM-12:00 PM, Tue/Fri 7:00 AM-12:00 PM",12,IT102:Lec,
-"Reyes, Jose",IT102,"Mon/Thu 12:00 PM-5:00 PM, Tue/Fri 12:00 PM-5:00 PM",8,IT102:Lab,Sat
-"Lim, Grace",GE101;IT101,"Tue/Fri 7:00 AM-11:00 AM, Wed/Sat 7:00 AM-12:00 PM",9,,
+"Santos, Maria",IT101;IT102,"Mon/Thu P1-P3, Tue/Fri P1-P3",12,IT102:Lec,
+"Reyes, Jose",IT102,"Mon/Thu P4-P5, Tue/Fri P4-P5",8,IT102:Lab,Sat
+"Lim, Grace",GE101;IT101,"Tue/Fri P1-P2, Wed/Sat P1-P3",12,,
 `,
 };
 
@@ -324,12 +332,19 @@ function compressDays(days: Day[]): string {
   return parts.join('/');
 }
 
-export function formatAvailability(blocks: AvailabilityBlock[]): string {
+export function formatAvailability(blocks: AvailabilityBlock[], settings?: Settings): string {
   return groupBlocks(blocks)
-    .map((g) => `${compressDays(g.days)} ${formatTime(g.start)}-${formatTime(g.end)}`)
+    .map((g) => {
+      const span = settings ? spanFor(settings, g.start, g.end) : null;
+      return `${compressDays(g.days)} ${span ? span.code : `${formatTime(g.start)}-${formatTime(g.end)}`}`;
+    })
     .join(', ');
 }
 
+/**
+ * Read "Mon-Fri 7:00 AM-5:00 PM, Sat P1-P2, MTh Period 3": days, then a time range or period(s).
+ * Entries are separated by commas or new lines.
+ */
 export function parseAvailability(
   text: string,
   settings: Settings,
@@ -340,14 +355,20 @@ export function parseAvailability(
     .map((x) => x.trim())
     .filter(Boolean);
   for (const entry of entries) {
-    const m = entry.match(/^(.*?)\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm|a|p)?)\s*(?:-|–|to)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm|a|p)?)$/i);
-    if (!m) return { blocks, error: `Could not read "${entry}". Use e.g. "Mon-Fri 7:00 AM-5:00 PM".` };
+    const m = entry.match(/^(\S+)\s+(.+)$/);
+    if (!m) return { blocks, error: `Could not read "${entry}". Use e.g. "Mon/Thu P1-P2" or "Mon-Fri 7:00 AM-5:00 PM".` };
     const days = parseDays(m[1], settings.days);
-    const start = parseTime(m[2]);
-    const end = parseTime(m[3]);
     if (!days) return { blocks, error: `Could not read the days in "${entry}".` };
-    if (start == null || end == null || end <= start) return { blocks, error: `Invalid time range in "${entry}".` };
-    for (const day of days) blocks.push({ day, start, end });
+    let range = parsePeriodRef(m[2], settings);
+    if (!range) {
+      const t = m[2].match(/^(\d{1,2}(?::\d{2})?\s*(?:am|pm|a|p)?)\s*(?:-|–|to)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm|a|p)?)$/i);
+      const start = t ? parseTime(t[1]) : null;
+      const end = t ? parseTime(t[2]) : null;
+      if (start == null || end == null || end <= start)
+        return { blocks, error: `Could not read the time or period in "${entry}".` };
+      range = { start, end };
+    }
+    for (const day of days) blocks.push({ day, start: range.start, end: range.end });
   }
   return { blocks, error: null };
 }

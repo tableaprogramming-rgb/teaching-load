@@ -1,4 +1,4 @@
 name,subjects,preferred_times,target_units,lec_lab_preference,unavailable_days
-"Santos, Maria",IT101;IT102,"Mon/Thu 7:00 AM-12:00 PM, Tue/Fri 7:00 AM-12:00 PM",12,IT102:Lec,
-"Reyes, Jose",IT102,"Mon/Thu 12:00 PM-5:00 PM, Tue/Fri 12:00 PM-5:00 PM",8,IT102:Lab,Sat
-"Lim, Grace",GE101;IT101,"Tue/Fri 7:00 AM-11:00 AM, Wed/Sat 7:00 AM-12:00 PM",9,,
+"Santos, Maria",IT101;IT102,"Mon/Thu P1-P3, Tue/Fri P1-P3",12,IT102:Lec,
+"Reyes, Jose",IT102,"Mon/Thu P4-P5, Tue/Fri P4-P5",8,IT102:Lab,Sat
+"Lim, Grace",GE101;IT101,"Tue/Fri P1-P2, Wed/Sat P1-P3",12,,

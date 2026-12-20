@@ -5,7 +5,6 @@ import {
   formatComponentPrefs,
   importTeachers,
   mergeByKey,
-  parseAvailability,
   parseComponentPrefs,
   TEMPLATES,
 } from '../csv';
@@ -14,6 +13,7 @@ import { ask } from '../dialog';
 import { downloadText, pickTextFile } from '../files';
 import { fmtNum, teacherUnits } from '../scheduler';
 import type { AppData, Teacher } from '../types';
+import { PreferredTimesEditor } from './PreferredTimesEditor';
 import { CommitInput, DayChips, Empty, ImportNotice, NumberInput, Toolbar, toggle, type ImportReport } from './common';
 
 interface Props {
@@ -24,6 +24,7 @@ interface Props {
 export function TeachersTab({ data, update }: Props) {
   const [report, setReport] = useState<ImportReport | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [editingPref, setEditingPref] = useState<Teacher | null>(null);
   const codes = new Set(data.subjects.map((s) => s.code.toLowerCase()));
   const splitCodes = new Set(data.subjects.filter((s) => s.component).map((s) => s.code.toLowerCase()));
 
@@ -54,7 +55,7 @@ export function TeachersTab({ data, update }: Props) {
         <Toolbar>
           <button onClick={onImport}>Import CSV</button>
           <button onClick={() => downloadText(TEMPLATES.teachers, 'teachers-template.csv')}>Template</button>
-          <button disabled={!data.teachers.length} onClick={() => downloadText(exportTeachers(data.teachers), 'teachers.csv')}>
+          <button disabled={!data.teachers.length} onClick={() => downloadText(exportTeachers(data.teachers, data.settings), 'teachers.csv')}>
             Export CSV
           </button>
           <button
@@ -83,9 +84,9 @@ export function TeachersTab({ data, update }: Props) {
       <ImportNotice report={report} onClose={() => setReport(null)} />
       <p className="hint">
         CSV columns: <code>name, subjects, preferred_times, target_units, lec_lab_preference, unavailable_days</code>.
-        Subject codes are separated by semicolons (<code>IT101;IT102</code>). <strong>Preferred times</strong> are days
-        with a time range, separated by commas: <code>Mon/Thu 7:00 AM-12:00 PM, Tue 1:00 PM-5:00 PM</code>. Blank means
-        no preference. <strong>Target units</strong> is what the app aims for when assigning; you can still overload or
+        Subject codes are separated by semicolons (<code>IT101;IT102</code>). <strong>Preferred times</strong> are picked from the time periods in Settings: click a teacher's
+        preferred times to tick them on a grid. In CSV write days and periods separated by commas, e.g.{' '}
+        <code>Mon/Thu P1-P3, Tue/Fri P4</code>. Blank means no preference. <strong>Target units</strong> is what the app aims for when assigning; you can still overload or
         underload a teacher by hand. <strong>Lec/Lab preference</strong> applies to subjects with both parts, e.g.{' '}
         <code>IT102:Lab; IT201:Lec</code>.
       </p>
@@ -110,7 +111,6 @@ export function TeachersTab({ data, update }: Props) {
               {data.teachers.map((t) => {
                 const unknown = t.subjects.filter((c) => !codes.has(c.toLowerCase()));
                 const assigned = teacherUnits(data.schedule, t.id);
-                const err = errors[t.id] ?? '';
                 const errPref = errors[`${t.id}:c`] ?? '';
                 const loadClass = assigned > t.targetUnits ? 'warn' : assigned < t.targetUnits ? 'muted' : 'ok';
                 return (
@@ -135,17 +135,10 @@ export function TeachersTab({ data, update }: Props) {
                       />
                     </td>
                     <td>
-                      <CommitInput
-                        className={`w-avail ${err ? 'invalid' : ''}`}
-                        value={formatAvailability(t.preferredTimes)}
-                        placeholder="Any time (e.g. Mon/Thu 7:00 AM-12:00 PM)"
-                        onCommit={(v) => {
-                          const { blocks, error } = parseAvailability(v, data.settings);
-                          setErrors((e) => ({ ...e, [t.id]: error ?? '' }));
-                          if (!error) setTeacher(t.id, { preferredTimes: blocks });
-                        }}
-                      />
-                      {err && <div className="bad small">{err}</div>}
+                      <button className="pref-btn" onClick={() => setEditingPref(t)} title="Pick preferred periods">
+                        {formatAvailability(t.preferredTimes, data.settings) || <span className="muted">Any time</span>}
+                        <span className="pref-edit">Edit</span>
+                      </button>
                     </td>
                     <td>
                       <NumberInput value={t.targetUnits} step={0.5} onChange={(v) => setTeacher(t.id, { targetUnits: v ?? 0 })} />
@@ -198,6 +191,17 @@ export function TeachersTab({ data, update }: Props) {
             </tbody>
           </table>
         </div>
+      )}
+      {editingPref && (
+        <PreferredTimesEditor
+          teacher={editingPref}
+          settings={data.settings}
+          onClose={() => setEditingPref(null)}
+          onSave={(blocks) => {
+            setTeacher(editingPref.id, { preferredTimes: blocks });
+            setEditingPref(null);
+          }}
+        />
       )}
     </section>
   );

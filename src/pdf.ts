@@ -185,7 +185,7 @@ export function buildPdf(data: AppData, issues: Issue[], opts: PdfOptions): { do
     const units = teacherUnits(schedule, t.id);
     let ty = heading(
       t.name,
-      `Load: ${fmtNum(units)} of ${fmtNum(t.targetUnits)} target units${units > t.targetUnits ? ' (overload)' : units < t.targetUnits ? ' (underload)' : ''}   |   ${mine.length} class${mine.length === 1 ? '' : 'es'}   |   Prefers: ${shorten(formatAvailability(t.preferredTimes) || 'any time', 90)}`,
+      `Load: ${fmtNum(units)} of ${fmtNum(t.targetUnits)} target units${units > t.targetUnits ? ' (overload)' : units < t.targetUnits ? ' (underload)' : ''}   |   ${mine.length} class${mine.length === 1 ? '' : 'es'}   |   Prefers: ${shorten(formatAvailability(t.preferredTimes, data.settings) || 'any time', 90)}`,
     );
     if (mine.length === 0) {
       doc.setFontSize(10);

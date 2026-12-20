@@ -1,14 +1,15 @@
 import { emptyData, newId } from './defaults';
-import type { AppData, AvailabilityBlock, Day, Room, Subject, Teacher } from './types';
+import type { AppData, AvailabilityBlock, Day, Period, Room, Subject, Teacher } from './types';
 
 /**
  * Demo dataset for presentations: exactly 100 records in total
  * (scheduled subject offerings + rooms + teachers).
  *
  * It is built the same way every time (no randomness), so every demo looks the
- * same. Offerings follow the 2-meetings-a-week patterns (MTh, TF, WS). Subjects
- * with a lab are split into a 1-hour lecture in the morning and a 2-hour lab in
- * the afternoon on the same days, which can go to different teachers. One
+ * same. It uses its own 1.5-hour time periods (7:30 AM to 7:30 PM) and every
+ * class takes one period, twice a week (MTh, TF, WS), so 3 units each.
+ * Subjects with a lab are split into a lecture period (mornings first) and a lab in
+ * an afternoon period on the same days, which can go to different teachers. One
  * subject (CS403) has no qualified teacher on purpose, so the conflict list has
  * an example.
  */
@@ -74,19 +75,31 @@ const PATTERNS: Day[][] = [
 ];
 const h = (x: number) => Math.round(x * 60);
 
+/** The demo's time periods: eight 1.5-hour periods from 7:30 AM to 7:30 PM. */
+export const DEMO_PERIODS: Period[] = Array.from({ length: 8 }, (_, i) => ({
+  id: `dp${i + 1}`,
+  name: `Period ${i + 1}`,
+  start: h(7.5) + i * 90,
+  end: h(7.5) + (i + 1) * 90,
+}));
+const LEN = 90;
+const MORNING = DEMO_PERIODS.filter((p) => p.end <= h(12)).map((p) => p.start);
+const AFTERNOON = DEMO_PERIODS.filter((p) => p.start >= h(13.5)).map((p) => p.start);
+const ANY = DEMO_PERIODS.map((p) => p.start);
+
 // Rooms: name, type, capacity, open blocks (empty = all school hours)
 const ROOMS: Array<[string, string, number, Array<[Day[], number, number]>]> = [
   ['Rm 301', 'Lecture', 45, []],
   ['Rm 302', 'Lecture', 45, []],
   ['Rm 303', 'Lecture', 40, []],
-  ['Rm 304', 'Lecture', 40, [[['Mon', 'Tue', 'Wed', 'Thu', 'Fri'], h(7), h(17)]]],
+  ['Rm 304', 'Lecture', 40, [[['Mon', 'Tue', 'Wed', 'Thu', 'Fri'], h(7.5), h(16.5)]]],
   ['Rm 401', 'Lecture', 50, []],
-  ['Rm 402', 'Lecture', 50, [[['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], h(7), h(12)]]],
-  ['AVR', 'Lecture', 80, [[['Mon', 'Wed', 'Fri'], h(8), h(17)]]],
+  ['Rm 402', 'Lecture', 50, [[['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], h(7.5), h(12)]]],
+  ['AVR', 'Lecture', 80, [[['Mon', 'Wed', 'Fri'], h(9), h(16.5)]]],
   ['Lab A', 'Lab', 35, []],
   ['Lab B', 'Lab', 35, []],
   ['Lab C', 'Lab', 30, []],
-  ['Net Lab', 'Lab', 25, [[['Mon', 'Tue', 'Wed', 'Thu', 'Fri'], h(8), h(20)]]],
+  ['Net Lab', 'Lab', 25, [[['Mon', 'Tue', 'Wed', 'Thu', 'Fri'], h(9), h(19.5)]]],
 ];
 
 const NAMES = [
@@ -121,34 +134,43 @@ function buildOfferings(): Subject[] {
     for (const section of sections) {
       const busy: Array<Array<[number, number]>> = PATTERNS.map(() => []);
       const blockFree = (p: number, s: number, e: number) => busy[p].every(([a, b]) => e <= a || s >= b);
-      const take = (kind: 'lec' | 'lab', p: number, from: number, to: number, len: number): number | null => {
-        for (let s = from; s + len <= to; s += 30) if (blockFree(p, s, s + len) && roomFree(kind, p, s, s + len)) return s;
+      // First free period from the list, starting at a given offset to spread the load.
+      const take = (kind: 'lec' | 'lab', p: number, starts: number[], from = 0): number | null => {
+        for (let k = 0; k < starts.length; k++) {
+          const s = starts[(from + k) % starts.length];
+          if (blockFree(p, s, s + LEN) && roomFree(kind, p, s, s + LEN)) return s;
+        }
         return null;
       };
       const shift = blockIdx % 3;
-      // Blocks start their day at different times to spread the load.
-      const dayFrom = h(7) + (blockIdx % 4) * 60;
+      // Blocks start their day at different periods to spread the load.
+      const dayFrom = blockIdx % 4;
       let n = 0;
       for (const [code, title, kind] of subjects) {
         let placed = false;
         for (let k = 0; k < 3 && !placed; k++) {
           const p = (shift + n + k) % 3;
           if (kind === 'split') {
-            const lec = take('lec', p, dayFrom, h(12), 60) ?? take('lec', p, h(7), h(12), 60);
-            const lab = take('lab', p, h(13), h(19), 120);
-            if (lec == null || lab == null) continue;
-            busy[p].push([lec, lec + 60], [lab, lab + 120]);
-            used.lec[p].push([lec, lec + 60]);
-            used.lab[p].push([lab, lab + 120]);
+            const lab = take('lab', p, AFTERNOON, dayFrom);
+            if (lab == null) continue;
+            busy[p].push([lab, lab + LEN]);
+            const lec = take('lec', p, MORNING, dayFrom) ?? take('lec', p, ANY, dayFrom);
+            if (lec == null) {
+              busy[p].pop();
+              continue;
+            }
+            busy[p].push([lec, lec + LEN]);
+            used.lec[p].push([lec, lec + LEN]);
+            used.lab[p].push([lab, lab + LEN]);
             const base = { code, title, section, room: '', group };
-            out.push({ ...base, id: newId(), component: 'Lec', units: 2, days: PATTERNS[p], start: lec, end: lec + 60 });
-            out.push({ ...base, id: newId(), component: 'Lab', units: 4, days: PATTERNS[p], start: lab, end: lab + 120 });
+            out.push({ ...base, id: newId(), component: 'Lec', units: 3, days: PATTERNS[p], start: lec, end: lec + LEN });
+            out.push({ ...base, id: newId(), component: 'Lab', units: 3, days: PATTERNS[p], start: lab, end: lab + LEN });
           } else {
-            const s = take('lec', p, dayFrom, h(18), 90) ?? take('lec', p, h(7), h(18), 90);
+            const s = take('lec', p, ANY, dayFrom);
             if (s == null) continue;
-            busy[p].push([s, s + 90]);
-            used.lec[p].push([s, s + 90]);
-            out.push({ id: newId(), code, title, section, component: '', units: 3, days: PATTERNS[p], start: s, end: s + 90, room: '', group });
+            busy[p].push([s, s + LEN]);
+            used.lec[p].push([s, s + LEN]);
+            out.push({ id: newId(), code, title, section, component: '', units: 3, days: PATTERNS[p], start: s, end: s + LEN, room: '', group });
           }
           placed = true;
         }
@@ -200,8 +222,15 @@ function buildTeachers(offerings: Subject[], count: number): Teacher[] {
     for (const o of p.items)
       for (const d of o.days) {
         const am = o.start! < h(12);
-        const [s, e] = am ? [h(7), h(12)] : [h(12), h(18)];
+        const [s, e] = am ? [h(7.5), h(12)] : [h(12), h(19.5)];
         if (!blocks.some((b) => b.day === d && b.start === s)) blocks.push({ day: d, start: s, end: e });
+      }
+    // Join a day's morning and afternoon into one block when both are preferred.
+    blocks.sort((x, y) => x.day.localeCompare(y.day) || x.start - y.start);
+    for (let k = blocks.length - 1; k > 0; k--)
+      if (blocks[k - 1].day === blocks[k].day && blocks[k - 1].end === blocks[k].start) {
+        blocks[k - 1] = { ...blocks[k - 1], end: blocks[k].end };
+        blocks.splice(k, 1);
       }
     // A few teachers state a lec/lab preference for subjects they handle.
     const prefs: Record<string, 'Lec' | 'Lab'> = {};
@@ -211,7 +240,7 @@ function buildTeachers(offerings: Subject[], count: number): Teacher[] {
       name: NAMES[i],
       subjects: [...own, ...extra],
       // Teacher 3 prefers mornings only, which the generator will have to bend on.
-      preferredTimes: i === 3 ? blocks.filter((b) => b.start < h(12)) : blocks,
+      preferredTimes: i === 3 ? blocks.filter((b) => b.start < h(12)).map((b) => ({ ...b, end: Math.min(b.end, h(12)) })) : blocks,
       targetUnits: target[i],
       componentPrefs: prefs,
       unavailableDays: i === 5 ? (['Sat'] as Day[]).filter((d) => !p.items.some((o) => o.days.includes(d))) : [],
@@ -227,6 +256,7 @@ export function demoData(): AppData {
   d.settings.institution = 'Sample University';
   d.settings.department = 'College of Computer Studies';
   d.settings.term = '2nd Semester, SY 2026-2027';
+  d.settings.periods = DEMO_PERIODS.map((p) => ({ ...p }));
   d.subjects = buildOfferings();
   d.rooms = ROOMS.map(
     ([name, type, capacity, avail]): Room => ({

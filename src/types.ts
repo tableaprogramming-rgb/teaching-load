@@ -58,13 +58,24 @@ export interface Teacher {
   unavailableDays: Day[];
 }
 
+/** A named block of the school day, e.g. Period 1, 7:00–9:00 AM. The same periods apply to every school day. */
+export interface Period {
+  id: string;
+  name: string;
+  /** minutes from midnight */
+  start: number;
+  end: number;
+}
+
 export interface Settings {
   institution: string;
   department: string;
   term: string;
   preparedBy: string;
   days: Day[];
-  /** School hours: rooms with no availability listed are open within these. */
+  /** Time periods of the school day. Subject times and teachers' preferred times are picked from these. */
+  periods: Period[];
+  /** Fallback school hours, used only when no periods are defined. */
   dayStart: number;
   dayEnd: number;
   /** 0 = no limit */

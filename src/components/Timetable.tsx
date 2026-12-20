@@ -1,3 +1,4 @@
+import { schoolWindow } from '../periods';
 import { classLabel } from '../scheduler';
 import { formatTime } from '../time';
 import type { AppData, Assignment, Severity } from '../types';
@@ -15,8 +16,8 @@ const ROW = 22;
 export function Timetable({ data, assignments, show, severity, onSelect }: Props) {
   const { settings } = data;
   // Show school hours, stretched to fit any class outside them.
-  const winStart = Math.floor(Math.min(settings.dayStart, ...assignments.map((a) => a.start ?? Infinity)) / 60) * 60;
-  const winEnd = Math.ceil(Math.max(settings.dayEnd, ...assignments.map((a) => a.end ?? 0)) / 60) * 60;
+  const winStart = Math.floor(Math.min(schoolWindow(settings).start, ...assignments.map((a) => a.start ?? Infinity)) / 60) * 60;
+  const winEnd = Math.ceil(Math.max(schoolWindow(settings).end, ...assignments.map((a) => a.end ?? 0)) / 60) * 60;
   const step = 30;
   const rows = Math.max(1, Math.ceil((winEnd - winStart) / step));
   const teacherById = new Map(data.teachers.map((t) => [t.id, t]));

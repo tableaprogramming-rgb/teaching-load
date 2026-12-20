@@ -1,9 +1,9 @@
-code,title,section,type,units,days,start,end,room,group
-IT101,Introduction to Computing,A,,3,MTh,7:30 AM,9:00 AM,,BSIT-1
-IT102,Computer Programming 1,A,Lec,2,MTh,9:00 AM,10:00 AM,,BSIT-1
-IT102,Computer Programming 1,A,Lab,4,MTh,1:00 PM,3:00 PM,Lab A,BSIT-1
-GE101,Understanding the Self,A,,3,TF,7:30 AM,9:00 AM,,BSIT-1
-IT101,Introduction to Computing,B,,3,TF,9:00 AM,10:30 AM,,BSIT-1
-IT102,Computer Programming 1,B,Lec,2,TF,10:30 AM,11:30 AM,,BSIT-1
-IT102,Computer Programming 1,B,Lab,4,TF,1:00 PM,3:00 PM,,BSIT-1
-GE101,Understanding the Self,B,,3,WS,8:00 AM,9:30 AM,,BSIT-1
+code,title,section,type,units,days,period,start,end,room,group
+IT101,Introduction to Computing,A,,4,MTh,P1,,,,BSIT-1
+IT102,Computer Programming 1,A,Lec,4,MTh,P2,,,,BSIT-1
+IT102,Computer Programming 1,A,Lab,4,MTh,P4,,,Lab A,BSIT-1
+GE101,Understanding the Self,A,,4,TF,P1,,,,BSIT-1
+IT101,Introduction to Computing,B,,4,TF,P2,,,,BSIT-1
+IT102,Computer Programming 1,B,Lec,4,TF,P3,,,,BSIT-1
+IT102,Computer Programming 1,B,Lab,4,TF,P4,,,,BSIT-1
+GE101,Understanding the Self,B,,4,WS,P1,,,,BSIT-1

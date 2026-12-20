@@ -1,3 +1,4 @@
+import { classLabel } from '../scheduler';
 import { formatTime } from '../time';
 import type { AppData, Assignment, Severity } from '../types';
 
@@ -13,15 +14,14 @@ const ROW = 22;
 
 export function Timetable({ data, assignments, show, severity, onSelect }: Props) {
   const { settings } = data;
-  const windows = Object.values(settings.periods);
-  const winStart = Math.min(...windows.map((w) => w.start));
-  const winEnd = Math.max(...windows.map((w) => w.end));
+  // Show school hours, stretched to fit any class outside them.
+  const winStart = Math.floor(Math.min(settings.dayStart, ...assignments.map((a) => a.start ?? Infinity)) / 60) * 60;
+  const winEnd = Math.ceil(Math.max(settings.dayEnd, ...assignments.map((a) => a.end ?? 0)) / 60) * 60;
   const step = 30;
   const rows = Math.max(1, Math.ceil((winEnd - winStart) / step));
   const teacherById = new Map(data.teachers.map((t) => [t.id, t]));
   const roomById = new Map(data.rooms.map((r) => [r.id, r]));
-  const subjectByCode = new Map(data.subjects.map((s) => [s.code.toLowerCase(), s]));
-
+  
   return (
     <div className="timetable" style={{ gridTemplateColumns: `64px repeat(${settings.days.length}, minmax(110px, 1fr))` }}>
       <div className="tt-head" />
@@ -63,23 +63,21 @@ export function Timetable({ data, assignments, show, severity, onSelect }: Props
             ))}
             {items.map((a, i) => {
               const sev = severity.get(a.id);
-              const subject = subjectByCode.get(a.subjectCode.toLowerCase());
+              const subject = data.subjects.find((s) => s.id === a.subjectId);
               return (
                 <button
                   key={a.id}
-                  className={`tt-block ${sev ? `tt-${sev}` : ''} ${subject?.roomType.toLowerCase() === 'lab' ? 'tt-lab' : ''}`}
+                  className={`tt-block ${sev ? `tt-${sev}` : ''} ${a.component === 'Lab' ? 'tt-lab' : ''}`}
                   style={{
                     top: ((a.start! - winStart) / step) * ROW,
                     height: ((a.end! - a.start!) / step) * ROW - 2,
                     left: `${(lanes[i] / laneCount) * 100}%`,
                     width: `calc(${100 / laneCount}% - 3px)`,
                   }}
-                  title={`${a.subjectCode}-${a.section} ${subject?.title ?? ''}\n${formatTime(a.start)} – ${formatTime(a.end)}`}
+                  title={`${classLabel(a)} ${subject?.title ?? ''}\n${formatTime(a.start)} – ${formatTime(a.end)}`}
                   onClick={() => onSelect(a)}
                 >
-                  <strong>
-                    {a.subjectCode}-{a.section}
-                  </strong>
+                  <strong>{classLabel(a)}</strong>
                   {a.locked && <span title="Locked"> 🔒</span>}
                   <span>
                     {show !== 'room' && (teacherById.get(a.teacherId ?? '')?.name ?? 'No teacher')}

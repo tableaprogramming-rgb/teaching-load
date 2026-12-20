@@ -1,8 +1,9 @@
 import { jsPDF } from 'jspdf';
 import autoTable, { type CellDef, type RowInput } from 'jspdf-autotable';
 import { downloadBlob, slug } from './files';
-import { assignmentMinutes, fmtHours, isPlaced, teacherMinutes } from './scheduler';
-import { capitalize, formatDaysShort, formatTime } from './time';
+import { formatAvailability } from './csv';
+import { classLabel, fmtNum, isPlaced, teacherUnits } from './scheduler';
+import { formatDaysShort, formatTime } from './time';
 import type { AppData, Assignment, Day, Issue } from './types';
 
 export interface PdfOptions {
@@ -19,6 +20,7 @@ const BAD_FILL: [number, number, number] = [254, 226, 226];
 
 /** jsPDF's built-in fonts only cover Latin-1, so swap a few typographic characters. */
 const clean = (s: string) => s.replace(/[–—]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/…/g, '...');
+const shorten = (s: string, n: number) => (s.length > n ? s.slice(0, n - 3) + '...' : s);
 const range = (a: Assignment) => (a.start == null ? '' : `${formatTime(a.start)} - ${formatTime(a.end)}`);
 
 function lastY(doc: jsPDF): number {
@@ -37,7 +39,7 @@ export function buildPdf(data: AppData, issues: Issue[], opts: PdfOptions): { do
   const pageW = doc.internal.pageSize.getWidth();
   const teacherById = new Map(data.teachers.map((t) => [t.id, t]));
   const roomById = new Map(data.rooms.map((r) => [r.id, r]));
-  const subjectByCode = new Map(data.subjects.map((s) => [s.code.toLowerCase(), s]));
+  const subjectById = new Map(data.subjects.map((s) => [s.id, s]));
   const placed = schedule.assignments.filter(isPlaced);
   const conflicts = issues.filter((i) => i.severity === 'conflict');
   const warnings = issues.filter((i) => i.severity === 'warning');
@@ -87,7 +89,7 @@ export function buildPdf(data: AppData, issues: Issue[], opts: PdfOptions): { do
   const total = schedule.assignments.length;
   doc.text(
     clean(
-      `${placed.length} of ${total} sections scheduled  |  ${fmtHours(placed.reduce((n, a) => n + assignmentMinutes(a), 0))} teaching hours per week  |  ${data.teachers.length} teachers  |  ${conflicts.length} unresolved conflict${conflicts.length === 1 ? '' : 's'}`,
+      `${placed.length} of ${total} classes staffed  |  ${fmtNum(schedule.assignments.filter((a) => a.teacherId).reduce((n, a) => n + a.units, 0))} units assigned  |  ${data.teachers.length} teachers  |  ${conflicts.length} unresolved conflict${conflicts.length === 1 ? '' : 's'}`,
     ),
     MARGIN,
     y + 4,
@@ -98,25 +100,17 @@ export function buildPdf(data: AppData, issues: Issue[], opts: PdfOptions): { do
   autoTable(doc, {
     ...tableStyle,
     startY: y,
-    head: [['Teacher', 'Preferred time', 'Subjects handled', 'Classes', 'Hours/wk', 'Max', 'Status']],
+    head: [['Teacher', 'Subjects handled', 'Classes', 'Units', 'Target', 'Status']],
     body: data.teachers.map((t) => {
       const mine = placed.filter((a) => a.teacherId === t.id);
-      const mins = teacherMinutes(schedule, t.id);
-      const codes = [...new Set(mine.map((a) => a.subjectCode))].join(', ');
-      const status = mins > t.maxHours * 60 ? 'Overloaded' : mine.length === 0 ? 'No load' : 'OK';
-      return [
-        t.name,
-        t.preferred.length ? t.preferred.map(capitalize).join(', ') : 'Any',
-        codes || '-',
-        String(mine.length),
-        fmtHours(mins),
-        String(t.maxHours),
-        status,
-      ];
+      const units = teacherUnits(schedule, t.id);
+      const codes = [...new Set(mine.map((a) => a.subjectCode + (a.component ? ` ${a.component}` : '')))].join(', ');
+      const status = units > t.targetUnits ? 'Overload' : units === 0 ? 'No load' : units < t.targetUnits ? 'Underload' : 'Full';
+      return [t.name, codes || '-', String(mine.length), fmtNum(units), fmtNum(t.targetUnits), status];
     }),
-    columnStyles: { 3: { halign: 'center' }, 4: { halign: 'center' }, 5: { halign: 'center' } },
+    columnStyles: { 2: { halign: 'center' }, 3: { halign: 'center' }, 4: { halign: 'center' } },
     didParseCell: (h) => {
-      if (h.section === 'body' && h.column.index === 6 && h.cell.raw !== 'OK') h.cell.styles.textColor = [185, 28, 28];
+      if (h.section === 'body' && h.column.index === 5 && h.cell.raw !== 'Full') h.cell.styles.textColor = [180, 83, 9];
     },
   });
   y = lastY(doc) + 22;
@@ -177,21 +171,21 @@ export function buildPdf(data: AppData, issues: Issue[], opts: PdfOptions): { do
     [...list]
       .sort((a, b) => dayOrder(a.days) - dayOrder(b.days) || (a.start ?? 0) - (b.start ?? 0))
       .map((a) => [
-        `${a.subjectCode}-${a.section}`,
-        clean(subjectByCode.get(a.subjectCode.toLowerCase())?.title ?? ''),
+        classLabel(a),
+        clean(subjectById.get(a.subjectId)?.title ?? ''),
         formatDaysShort(a.days),
         range(a),
         who === 'teacher' ? (roomById.get(a.roomId ?? '')?.name ?? '-') : (teacherById.get(a.teacherId ?? '')?.name ?? '-'),
-        fmtHours(assignmentMinutes(a)),
+        fmtNum(a.units),
       ]);
 
   for (const t of data.teachers) {
     doc.addPage();
     const mine = placed.filter((a) => a.teacherId === t.id);
-    const mins = teacherMinutes(schedule, t.id);
+    const units = teacherUnits(schedule, t.id);
     let ty = heading(
       t.name,
-      `Preferred: ${t.preferred.length ? t.preferred.map(capitalize).join(', ') : 'Any time'}   |   Load: ${fmtHours(mins)} of ${t.maxHours} hours per week   |   ${mine.length} class${mine.length === 1 ? '' : 'es'}`,
+      `Load: ${fmtNum(units)} of ${fmtNum(t.targetUnits)} target units${units > t.targetUnits ? ' (overload)' : units < t.targetUnits ? ' (underload)' : ''}   |   ${mine.length} class${mine.length === 1 ? '' : 'es'}   |   Prefers: ${shorten(formatAvailability(t.preferredTimes) || 'any time', 90)}`,
     );
     if (mine.length === 0) {
       doc.setFontSize(10);
@@ -202,10 +196,10 @@ export function buildPdf(data: AppData, issues: Issue[], opts: PdfOptions): { do
     autoTable(doc, {
       ...tableStyle,
       startY: ty,
-      head: [['Class', 'Descriptive title', 'Days', 'Time', 'Room', 'Hours/wk']],
+      head: [['Class', 'Descriptive title', 'Days', 'Time', 'Room', 'Units']],
       body: classRows(mine, 'teacher'),
       columnStyles: { 5: { halign: 'center' } },
-      foot: [['', '', '', '', 'Total', fmtHours(mins)]],
+      foot: [['', '', '', '', 'Total', fmtNum(units)]],
       footStyles: { fillColor: [241, 245, 249], textColor: 30, fontStyle: 'bold', halign: 'center' },
     });
     ty = lastY(doc) + 16;
@@ -228,7 +222,7 @@ export function buildPdf(data: AppData, issues: Issue[], opts: PdfOptions): { do
         autoTable(doc, {
           ...tableStyle,
           startY: ty,
-          head: [['Class', 'Descriptive title', 'Days', 'Time', 'Teacher', 'Hours/wk']],
+          head: [['Class', 'Descriptive title', 'Days', 'Time', 'Teacher', 'Units']],
           body: classRows(mine, 'room'),
         });
         ty = lastY(doc) + 16;
@@ -270,7 +264,7 @@ export function buildPdf(data: AppData, issues: Issue[], opts: PdfOptions): { do
       let lastCell: CellDef | null = null;
       let lastEnd = -1;
       for (const a of items) {
-        const label = `${a.subjectCode}-${a.section}\n${clean(secondLine(a))}`;
+        const label = `${classLabel(a)}\n${clean(secondLine(a))}`;
         if (lastCell && a.start! < lastEnd) {
           // Overlap (a conflict): show both in the same block.
           lastCell.content = `${lastCell.content}\n+ ${label}`;
@@ -279,12 +273,11 @@ export function buildPdf(data: AppData, issues: Issue[], opts: PdfOptions): { do
         }
         const slotIdx = Math.floor((a.start! - from) / step);
         const span = Math.max(1, Math.ceil((a.end! - a.start!) / step));
-        const subject = subjectByCode.get(a.subjectCode.toLowerCase());
         const cell: CellDef = {
           content: label,
           rowSpan: span,
           styles: {
-            fillColor: conflictIds.has(a.id) ? BAD_FILL : subject?.roomType.toLowerCase() === 'lab' ? LAB_FILL : LEC_FILL,
+            fillColor: conflictIds.has(a.id) ? BAD_FILL : a.component === 'Lab' ? LAB_FILL : LEC_FILL,
             fontStyle: 'bold',
             halign: 'center',
             valign: 'middle',

@@ -1,4 +1,4 @@
-import { normalizeData } from './defaults';
+import { DATA_VERSION, isCurrentShape, normalizeData } from './defaults';
 import type { AppData } from './types';
 
 type Saver = { save: (r: { filename: string; data: Blob }) => Promise<unknown> } | null;
@@ -49,13 +49,16 @@ export function pickTextFile(accept: string): Promise<{ name: string; text: stri
   });
 }
 
-const STORAGE_KEY = 'teaching-load:v1';
+// v1 (period-based preferences, generated times) is not compatible, so it is ignored.
+const STORAGE_KEY = 'teaching-load:v2';
 const CONFIG_KIND = 'teaching-load-config';
 
 export function loadFromStorage(): AppData | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? normalizeData(JSON.parse(raw)) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return isCurrentShape(parsed) ? normalizeData(parsed) : null;
   } catch {
     return null;
   }
@@ -74,13 +77,19 @@ export function clearStorage() {
 }
 
 export function configToJson(data: AppData): string {
-  return JSON.stringify({ kind: CONFIG_KIND, version: 1, savedAt: new Date().toISOString(), data }, null, 2);
+  return JSON.stringify({ kind: CONFIG_KIND, version: DATA_VERSION, savedAt: new Date().toISOString(), data }, null, 2);
 }
 
 export function configFromJson(text: string): AppData {
   const parsed = JSON.parse(text);
-  if (parsed && parsed.kind === CONFIG_KIND) return normalizeData(parsed.data);
-  if (parsed && (parsed.subjects || parsed.teachers || parsed.rooms)) return normalizeData(parsed);
+  const data = parsed && parsed.kind === CONFIG_KIND ? parsed.data : parsed;
+  if (data && (data.subjects || data.teachers || data.rooms)) {
+    if (!isCurrentShape(data) || (parsed.kind === CONFIG_KIND && (parsed.version ?? 1) < DATA_VERSION))
+      throw new Error(
+        'This config file was made with an earlier version of the app, before subjects had fixed schedules and teachers had target units. Please re-import your data from CSV.',
+      );
+    return normalizeData(data);
+  }
   throw new Error('This file is not a Teaching Load configuration.');
 }
 

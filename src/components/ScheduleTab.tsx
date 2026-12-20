@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import type { PdfOptions } from '../pdf';
-import { assignmentMinutes, fmtHours, generateSchedule, isPlaced, teacherMinutes } from '../scheduler';
-import { capitalize, formatDaysShort, formatRange } from '../time';
+import { formatAvailability } from '../csv';
+import { assignmentHours, classLabel, fmtNum, generateSchedule, isPlaced, teacherUnits } from '../scheduler';
+import { formatDaysShort, formatRange } from '../time';
 import type { AppData, Assignment, Issue, Severity } from '../types';
 import { AssignmentEditor } from './AssignmentEditor';
 import { Empty } from './common';
@@ -39,7 +40,7 @@ export function ScheduleTab({ data, issues, update }: Props) {
 
   const teacherById = new Map(data.teachers.map((t) => [t.id, t]));
   const roomById = new Map(data.rooms.map((r) => [r.id, r]));
-  const subjectByCode = new Map(data.subjects.map((s) => [s.code.toLowerCase(), s]));
+  const subjectById = new Map(data.subjects.map((s) => [s.id, s]));
   const ready = data.subjects.length > 0 && data.rooms.length > 0 && data.teachers.length > 0;
   const lockedCount = schedule?.assignments.filter((a) => a.locked).length ?? 0;
 
@@ -108,7 +109,8 @@ export function ScheduleTab({ data, issues, update }: Props) {
   const selectedTeacher = teacherById.get(teacherId) ?? data.teachers[0];
   const selectedRoom = roomById.get(roomId) ?? data.rooms[0];
   const sorted = [...schedule.assignments].sort(
-    (a, b) => a.subjectCode.localeCompare(b.subjectCode) || a.section.localeCompare(b.section),
+    (a, b) =>
+      a.subjectCode.localeCompare(b.subjectCode) || a.section.localeCompare(b.section) || a.component.localeCompare(b.component),
   );
 
   return (
@@ -170,7 +172,7 @@ export function ScheduleTab({ data, issues, update }: Props) {
           <span className="stat-num">
             {placed.length}/{schedule.assignments.length}
           </span>
-          <span className="stat-label">sections scheduled</span>
+          <span className="stat-label">classes fully staffed</span>
         </div>
         <div className={`stat ${conflicts.length ? 'stat-bad' : 'stat-ok'}`}>
           <span className="stat-num">{conflicts.length}</span>
@@ -181,8 +183,8 @@ export function ScheduleTab({ data, issues, update }: Props) {
           <span className="stat-label">warnings</span>
         </div>
         <div className="stat">
-          <span className="stat-num">{fmtHours(placed.reduce((n, a) => n + assignmentMinutes(a), 0))}</span>
-          <span className="stat-label">hours assigned / week</span>
+          <span className="stat-num">{fmtNum(schedule.assignments.filter((a) => a.teacherId).reduce((n, a) => n + a.units, 0))}</span>
+          <span className="stat-label">units assigned</span>
         </div>
       </div>
 
@@ -208,8 +210,8 @@ export function ScheduleTab({ data, issues, update }: Props) {
         <div className="split">
           <aside className="side-list">
             {data.teachers.map((t) => {
-              const mins = teacherMinutes(schedule, t.id);
-              const pct = Math.min(100, (mins / Math.max(1, t.maxHours * 60)) * 100);
+              const units = teacherUnits(schedule, t.id);
+              const pct = Math.min(100, (units / Math.max(1, t.targetUnits)) * 100);
               const has = issues.some(
                 (i) => i.severity === 'conflict' && (i.teacherId === t.id || schedule.assignments.some((a) => a.id === i.assignmentId && a.teacherId === t.id)),
               );
@@ -224,10 +226,11 @@ export function ScheduleTab({ data, issues, update }: Props) {
                     {t.name}
                   </span>
                   <span className="bar">
-                    <span className={`bar-fill ${mins > t.maxHours * 60 ? 'over' : ''}`} style={{ width: `${pct}%` }} />
+                    <span className={`bar-fill ${units > t.targetUnits ? 'over' : ''}`} style={{ width: `${pct}%` }} />
                   </span>
                   <span className="muted small">
-                    {fmtHours(mins)} / {t.maxHours} h
+                    {fmtNum(units)} / {fmtNum(t.targetUnits)} units
+                    {units > t.targetUnits ? ' · overload' : units < t.targetUnits ? ' · underload' : ''}
                   </span>
                 </button>
               );
@@ -237,7 +240,7 @@ export function ScheduleTab({ data, issues, update }: Props) {
             <h3>
               {selectedTeacher.name}{' '}
               <span className="muted small">
-                Prefers {selectedTeacher.preferred.length ? selectedTeacher.preferred.map(capitalize).join(', ') : 'any time'}
+                Prefers {formatAvailability(selectedTeacher.preferredTimes) || 'any time'}
                 {selectedTeacher.unavailableDays.length > 0 && ` · off ${selectedTeacher.unavailableDays.join(', ')}`}
               </span>
             </h3>
@@ -257,7 +260,7 @@ export function ScheduleTab({ data, issues, update }: Props) {
         <div className="split">
           <aside className="side-list">
             {data.rooms.map((r) => {
-              const mins = placed.filter((a) => a.roomId === r.id).reduce((n, a) => n + assignmentMinutes(a), 0);
+              const hrs = placed.filter((a) => a.roomId === r.id).reduce((n, a) => n + assignmentHours(a), 0);
               return (
                 <button
                   key={r.id}
@@ -266,7 +269,7 @@ export function ScheduleTab({ data, issues, update }: Props) {
                 >
                   <span className="side-name">{r.name}</span>
                   <span className="muted small">
-                    {r.type} · {fmtHours(mins)} h used
+                    {r.type} · {fmtNum(hrs)} h used
                   </span>
                 </button>
               );
@@ -311,7 +314,7 @@ export function ScheduleTab({ data, issues, update }: Props) {
               <th>Days</th>
               <th>Time</th>
               <th>Room</th>
-              <th>Hours/wk</th>
+              <th>Units</th>
               <th />
             </tr>
           </thead>
@@ -321,16 +324,14 @@ export function ScheduleTab({ data, issues, update }: Props) {
               return (
                 <tr key={a.id} className={`clickable ${sev ? `row-${sev}` : ''}`} onClick={() => setEditing(a)}>
                   <td className="nowrap">
-                    <strong>
-                      {a.subjectCode}-{a.section}
-                    </strong>
+                    <strong>{classLabel(a)}</strong>
                   </td>
-                  {showTitle && <td>{subjectByCode.get(a.subjectCode.toLowerCase())?.title}</td>}
+                  {showTitle && <td>{subjectById.get(a.subjectId)?.title}</td>}
                   {hide !== 'teacher' && <td>{teacherById.get(a.teacherId ?? '')?.name ?? <span className="bad">—</span>}</td>}
                   <td>{formatDaysShort(a.days) || <span className="bad">—</span>}</td>
                   <td className="nowrap">{formatRange(a.start, a.end) || <span className="bad">—</span>}</td>
                   <td>{roomById.get(a.roomId ?? '')?.name ?? <span className="bad">—</span>}</td>
-                  <td>{fmtHours(assignmentMinutes(a))}</td>
+                  <td>{fmtNum(a.units)}</td>
                   <td className="nowrap small">
                     {a.locked && '🔒 '}
                     {sev === 'conflict' ? <span className="bad">conflict</span> : sev === 'warning' ? <span className="warn">check</span> : ''}

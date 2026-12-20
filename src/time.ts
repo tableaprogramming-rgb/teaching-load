@@ -1,4 +1,4 @@
-import { ALL_DAYS, type Day, type Period } from './types';
+import { ALL_DAYS, type Day } from './types';
 
 /** Parse "7:00", "07:30", "1:30 PM", "13:30", "7am", "0730" into minutes from midnight. */
 export function parseTime(raw: string | undefined | null): number | null {
@@ -116,22 +116,6 @@ const SHORT: Record<Day, string> = { Mon: 'M', Tue: 'T', Wed: 'W', Thu: 'Th', Fr
 /** "MTh", "TF", "MWF" */
 export function formatDaysShort(days: Day[]): string {
   return sortDays(days).map((d) => SHORT[d]).join('');
-}
-
-export function parsePeriods(raw: string | undefined | null): Period[] {
-  if (!raw) return [];
-  const out = new Set<Period>();
-  for (const tok of String(raw).toLowerCase().split(/[;,/|\s]+/).filter(Boolean)) {
-    if (tok.startsWith('morn') || tok === 'am') out.add('morning');
-    else if (tok.startsWith('after') || tok === 'pm' || tok === 'noon') out.add('afternoon');
-    else if (tok.startsWith('even') || tok.startsWith('night')) out.add('evening');
-    else if (tok === 'any' || tok === 'all' || tok === 'anytime') {
-      out.add('morning');
-      out.add('afternoon');
-      out.add('evening');
-    }
-  }
-  return (['morning', 'afternoon', 'evening'] as Period[]).filter((p) => out.has(p));
 }
 
 export function overlaps(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {

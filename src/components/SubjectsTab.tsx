@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { exportSubjects, importSubjects, mergeByKey, TEMPLATES } from '../csv';
+import { exportSubjects, importSubjects, mergeByKey, subjectKey, TEMPLATES } from '../csv';
 import { newId } from '../defaults';
 import { ask } from '../dialog';
 import { downloadText, pickTextFile } from '../files';
-import { qualifiedTeachers, sessionMinutes } from '../scheduler';
-import type { AppData, Subject } from '../types';
+import { fmtNum, qualifiedTeachers, scheduledHours } from '../scheduler';
+import { formatDaysShort, parseDays, parseTime, toInputTime } from '../time';
+import type { AppData, Component, Subject } from '../types';
 import { CommitInput, Empty, ImportNotice, NumberInput, Toolbar, type ImportReport } from './common';
 
 interface Props {
@@ -14,7 +15,8 @@ interface Props {
 
 export function SubjectsTab({ data, update }: Props) {
   const [report, setReport] = useState<ImportReport | null>(null);
-  const roomTypes = [...new Set(data.rooms.map((r) => r.type).filter(Boolean))];
+  const [filter, setFilter] = useState('');
+  const [dayErrors, setDayErrors] = useState<Record<string, boolean>>({});
 
   const setSubject = (id: string, patch: Partial<Subject>) =>
     update((d) => ({ ...d, subjects: d.subjects.map((s) => (s.id === id ? { ...s, ...patch } : s)) }));
@@ -22,12 +24,28 @@ export function SubjectsTab({ data, update }: Props) {
   const onImport = async () => {
     const file = await pickTextFile('.csv,text/csv');
     if (!file) return;
-    const { items, errors } = importSubjects(file.text);
-    update((d) => ({ ...d, subjects: mergeByKey(d.subjects, items, (s) => s.code) }));
+    const { items, errors } = importSubjects(file.text, data.settings);
+    update((d) => ({ ...d, subjects: mergeByKey(d.subjects, items, subjectKey) }));
     setReport({ added: items.length, errors, file: file.name });
   };
 
-  const totalHours = data.subjects.reduce((n, s) => n + s.hoursPerWeek * s.sections, 0);
+  /** Turn a single subject row into a lecture row plus a lab row with the same code and section. */
+  const split = (s: Subject) =>
+    update((d) => {
+      const i = d.subjects.findIndex((x) => x.id === s.id);
+      const lec: Subject = { ...s, component: 'Lec' };
+      const lab: Subject = { ...s, id: newId(), component: 'Lab', start: null, end: null, room: '' };
+      const subjects = [...d.subjects];
+      subjects.splice(i, 1, lec, lab);
+      return { ...d, subjects };
+    });
+
+  const totalUnits = data.subjects.reduce((n, s) => n + s.units, 0);
+  const q = filter.trim().toLowerCase();
+  const rows = q
+    ? data.subjects.filter((s) => [s.code, s.title, s.section, s.group, s.room].some((v) => v.toLowerCase().includes(q)))
+    : data.subjects;
+  const sections = new Set(data.subjects.map((s) => `${s.code}|${s.section}`.toLowerCase())).size;
 
   return (
     <section>
@@ -35,8 +53,7 @@ export function SubjectsTab({ data, update }: Props) {
         <div>
           <h2>Subjects</h2>
           <p className="muted">
-            {data.subjects.length} subjects · {data.subjects.reduce((n, s) => n + s.sections, 0)} sections ·{' '}
-            {totalHours} teaching hours per week to assign
+            {data.subjects.length} scheduled classes · {sections} subject sections · {fmtNum(totalUnits)} units to assign
           </p>
         </div>
         <Toolbar>
@@ -63,10 +80,13 @@ export function SubjectsTab({ data, update }: Props) {
                     id: newId(),
                     code: '',
                     title: '',
-                    hoursPerWeek: 3,
-                    meetingsPerWeek: 2,
-                    roomType: roomTypes[0] ?? 'Lecture',
-                    sections: 1,
+                    section: 'A',
+                    component: '',
+                    units: 3,
+                    days: ['Mon', 'Thu'],
+                    start: null,
+                    end: null,
+                    room: '',
                     group: '',
                   },
                 ],
@@ -79,10 +99,22 @@ export function SubjectsTab({ data, update }: Props) {
       </div>
       <ImportNotice report={report} onClose={() => setReport(null)} />
       <p className="hint">
-        CSV columns: <code>code, title, hours_per_week, meetings_per_week, room_type, sections, group</code>. Importing
-        updates subjects with the same code and adds new ones. <strong>Group</strong> is optional (e.g. BSIT-1): section A
-        of every subject in a group is the same set of students, so their classes won't overlap.
+        Each row is a class that already has its schedule. CSV columns:{' '}
+        <code>code, title, section, type, units, days, start, end, room, group</code>. <strong>Units</strong> are contact
+        hours per week. <strong>Days</strong> follow 2 meetings a week: <code>MTh</code>, <code>TF</code> or{' '}
+        <code>WS</code>. A subject with a lecture and a laboratory gets two rows with the same code and section, type{' '}
+        <code>Lec</code> and <code>Lab</code>, each with its own time; they can go to different teachers. Leave{' '}
+        <strong>room</strong> blank to let the app pick one. <strong>Group</strong> (e.g. BSIT-1) is optional and flags
+        overlapping classes for the same block of students.
       </p>
+      {data.subjects.length > 0 && (
+        <input
+          className="filter"
+          placeholder="Filter by code, title, section, group or room"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+      )}
       {data.subjects.length === 0 ? (
         <Empty>No subjects yet. Import a CSV, or add them one by one.</Empty>
       ) : (
@@ -92,20 +124,24 @@ export function SubjectsTab({ data, update }: Props) {
               <tr>
                 <th>Code</th>
                 <th>Title</th>
-                <th title="Contact hours per week for one section">Hours/wk</th>
-                <th title="How many times a section meets per week">Meetings/wk</th>
-                <th>Per meeting</th>
-                <th>Room type</th>
-                <th>Sections</th>
+                <th>Section</th>
+                <th>Lec/Lab</th>
+                <th>Units</th>
+                <th>Days</th>
+                <th>Start</th>
+                <th>End</th>
+                <th>Room</th>
                 <th>Group</th>
                 <th>Teachers</th>
                 <th />
               </tr>
             </thead>
             <tbody>
-              {data.subjects.map((s) => {
-                const q = qualifiedTeachers(data.teachers, s.code);
-                const typeOk = !roomTypes.length || roomTypes.some((t) => t.toLowerCase() === s.roomType.toLowerCase());
+              {rows.map((s) => {
+                const qn = qualifiedTeachers(data.teachers, s.code);
+                const hours = scheduledHours(s);
+                const mismatch = hours > 0 && Math.abs(hours - s.units) > 0.01;
+                const roomKnown = !s.room || data.rooms.some((r) => r.name.toLowerCase() === s.room.toLowerCase());
                 return (
                   <tr key={s.id}>
                     <td>
@@ -115,38 +151,88 @@ export function SubjectsTab({ data, update }: Props) {
                       <CommitInput className="w-title" value={s.title} onCommit={(v) => setSubject(s.id, { title: v })} />
                     </td>
                     <td>
-                      <NumberInput
-                        value={s.hoursPerWeek}
-                        step={0.5}
-                        onChange={(v) => setSubject(s.id, { hoursPerWeek: v ?? 0 })}
-                      />
+                      <CommitInput className="w-sec" value={s.section} onCommit={(v) => setSubject(s.id, { section: v.trim() })} />
+                    </td>
+                    <td>
+                      <select
+                        value={s.component}
+                        onChange={(e) => setSubject(s.id, { component: e.target.value as Component })}
+                      >
+                        <option value="">—</option>
+                        <option value="Lec">Lec</option>
+                        <option value="Lab">Lab</option>
+                      </select>
                     </td>
                     <td>
                       <NumberInput
-                        value={s.meetingsPerWeek}
-                        min={1}
-                        onChange={(v) => setSubject(s.id, { meetingsPerWeek: Math.max(1, Math.round(v ?? 1)) })}
+                        className={`num-s ${mismatch ? 'invalid' : ''}`}
+                        value={s.units}
+                        step={0.5}
+                        onChange={(v) => setSubject(s.id, { units: v ?? 0 })}
                       />
+                      {mismatch && (
+                        <div className="warn small" title="Units should equal the weekly hours of the schedule">
+                          sched {fmtNum(hours)} h
+                        </div>
+                      )}
                     </td>
-                    <td className="muted nowrap">{(sessionMinutes(s, data.settings) / 60).toFixed(1)} h</td>
                     <td>
                       <CommitInput
-                        className={`w-type ${typeOk ? '' : 'invalid'}`}
-                        title={typeOk ? '' : 'No room has this type'}
-                        value={s.roomType}
-                        onCommit={(v) => setSubject(s.id, { roomType: v.trim() })}
+                        className={`w-days ${dayErrors[s.id] ? 'invalid' : ''}`}
+                        value={formatDaysShort(s.days)}
+                        placeholder="MTh"
+                        onCommit={(v) => {
+                          const days = v.trim() ? parseDays(v, data.settings.days) : [];
+                          setDayErrors((e) => ({ ...e, [s.id]: days === null }));
+                          if (days) setSubject(s.id, { days });
+                        }}
                       />
                     </td>
                     <td>
-                      <NumberInput value={s.sections} onChange={(v) => setSubject(s.id, { sections: Math.round(v ?? 0) })} />
+                      <input
+                        type="time"
+                        value={toInputTime(s.start)}
+                        onChange={(e) => {
+                          const start = parseTime(e.target.value);
+                          const len = s.start != null && s.end != null ? s.end - s.start : null;
+                          setSubject(s.id, { start, end: start != null && len ? start + len : s.end });
+                        }}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="time"
+                        value={toInputTime(s.end)}
+                        onChange={(e) => setSubject(s.id, { end: parseTime(e.target.value) })}
+                      />
+                    </td>
+                    <td>
+                      <select
+                        className={roomKnown ? '' : 'invalid'}
+                        value={roomKnown ? (data.rooms.find((r) => r.name.toLowerCase() === s.room.toLowerCase())?.name ?? '') : s.room}
+                        onChange={(e) => setSubject(s.id, { room: e.target.value })}
+                      >
+                        <option value="">Auto</option>
+                        {!roomKnown && <option value={s.room}>{s.room} (not in rooms)</option>}
+                        {data.rooms.map((r) => (
+                          <option key={r.id} value={r.name}>
+                            {r.name}
+                          </option>
+                        ))}
+                      </select>
                     </td>
                     <td>
                       <CommitInput className="w-group" value={s.group} onCommit={(v) => setSubject(s.id, { group: v.trim() })} />
                     </td>
-                    <td className={q.length ? 'muted small' : 'bad small'}>
-                      {q.length ? q.map((t) => t.name).join('; ') : 'None'}
+                    <td className={qn.length ? 'muted small' : 'bad small'} title={qn.map((t) => t.name).join('\n')}>
+                      {qn.length ? `${qn.length} can teach` : 'None'}
                     </td>
-                    <td>
+                    <td className="nowrap">
+                      {s.component === '' && (
+                        <button className="small-btn" title="Split into a lecture row and a lab row" onClick={() => split(s)}>
+                          + Lab
+                        </button>
+                      )}
                       <button
                         className="icon"
                         title="Remove"

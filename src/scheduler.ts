@@ -1,48 +1,32 @@
 import { newId } from './defaults';
 import { formatDaysShort, formatRange, overlaps, sortDays } from './time';
-import type {
-  AppData,
-  Assignment,
-  AvailabilityBlock,
-  Day,
-  Issue,
-  Room,
-  Schedule,
-  Settings,
-  Subject,
-  Teacher,
-} from './types';
+import type { AppData, Assignment, AvailabilityBlock, Day, Issue, Room, Schedule, Settings, Subject, Teacher } from './types';
 
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------
 
-const norm = (s: string) => s.trim().toLowerCase();
+const norm = (s: string) => (s ?? '').trim().toLowerCase();
 
-export function sectionLabel(i: number): string {
-  let s = '';
-  let n = i;
-  do {
-    s = String.fromCharCode(65 + (n % 26)) + s;
-    n = Math.floor(n / 26) - 1;
-  } while (n >= 0);
-  return s;
+export const isLabRoom = (r: Room) => norm(r.type).startsWith('lab');
+export const needsLab = (s: { component: string }) => s.component === 'Lab';
+export const roomTypeLabel = (s: { component: string }) => (needsLab(s) ? 'Lab' : 'Lecture');
+
+export function classLabel(a: { subjectCode: string; section: string; component: string }): string {
+  return `${a.subjectCode}-${a.section}${a.component ? ` ${a.component}` : ''}`;
 }
 
-export function sessionMinutes(subject: Subject, settings: Settings): number {
-  const meetings = Math.max(1, Math.round(subject.meetingsPerWeek || 1));
-  const raw = ((subject.hoursPerWeek || 0) * 60) / meetings;
-  const slot = settings.slotMinutes || 30;
-  return Math.max(slot, Math.round(raw / slot) * slot);
+export function hasTime(s: { days: Day[]; start: number | null; end: number | null }): boolean {
+  return s.days.length > 0 && s.start != null && s.end != null && s.end > s.start;
 }
 
-export function assignmentMinutes(a: Assignment): number {
-  if (a.start == null || a.end == null) return 0;
-  return (a.end - a.start) * a.days.length;
+/** Contact hours per week implied by the days and time. */
+export function scheduledHours(s: { days: Day[]; start: number | null; end: number | null }): number {
+  return hasTime(s) ? (s.days.length * (s.end! - s.start!)) / 60 : 0;
 }
 
 export function isPlaced(a: Assignment): boolean {
-  return !!a.teacherId && !!a.roomId && a.start != null && a.end != null && a.days.length > 0;
+  return !!a.teacherId && !!a.roomId && hasTime(a);
 }
 
 export function teacherCanTeach(t: Teacher, code: string): boolean {
@@ -54,17 +38,16 @@ export function qualifiedTeachers(teachers: Teacher[], code: string): Teacher[] 
   return teachers.filter((t) => teacherCanTeach(t, code));
 }
 
-export function roomsOfType(rooms: Room[], type: string): Room[] {
-  const t = norm(type || '');
-  return rooms.filter((r) => norm(r.type || '') === t);
+export function roomsFor(rooms: Room[], s: { component: string }): Room[] {
+  return rooms.filter((r) => isLabRoom(r) === needsLab(s));
 }
 
-function schoolWindow(settings: Settings): { start: number; end: number } {
-  const ws = Object.values(settings.periods);
-  return { start: Math.min(...ws.map((w) => w.start)), end: Math.max(...ws.map((w) => w.end)) };
+/** Preferred part for this subject, if the teacher stated one. */
+export function componentPref(t: Teacher, code: string): 'Lec' | 'Lab' | undefined {
+  const key = Object.keys(t.componentPrefs).find((k) => norm(k) === norm(code));
+  return key ? t.componentPrefs[key] : undefined;
 }
 
-/** Merge touching/overlapping availability blocks for one day. */
 function mergedBlocks(blocks: AvailabilityBlock[], day: Day): Array<[number, number]> {
   const list = blocks
     .filter((b) => b.day === day)
@@ -80,48 +63,73 @@ function mergedBlocks(blocks: AvailabilityBlock[], day: Day): Array<[number, num
 }
 
 export function roomAvailable(room: Room, day: Day, start: number, end: number, settings: Settings): boolean {
-  if (room.availability.length === 0) {
-    const w = schoolWindow(settings);
-    return settings.days.includes(day) && start >= w.start && end <= w.end;
-  }
+  if (room.availability.length === 0)
+    return settings.days.includes(day) && start >= settings.dayStart && end <= settings.dayEnd;
   return mergedBlocks(room.availability, day).some(([s, e]) => s <= start && end <= e);
 }
 
-/** True when the whole class time falls inside the teacher's preferred period(s). No preference = anything goes. */
-export function withinPreferred(teacher: Teacher, start: number, end: number, settings: Settings): boolean {
-  if (teacher.preferred.length === 0) return true;
-  const windows = teacher.preferred.map((p) => settings.periods[p]);
-  const step = Math.min(settings.slotMinutes || 30, 30);
-  for (let t = start; t < end; t += step) {
-    const chunkEnd = Math.min(t + step, end);
-    if (!windows.some((w) => w.start <= t && chunkEnd <= w.end)) return false;
-  }
-  return true;
+/** True when every meeting falls inside the teacher's preferred times. No preferred times = anything goes. */
+export function withinPreferred(t: Teacher, days: Day[], start: number, end: number): boolean {
+  if (t.preferredTimes.length === 0) return true;
+  return days.every((d) => mergedBlocks(t.preferredTimes, d).some(([s, e]) => s <= start && end <= e));
 }
 
-/** Candidate meeting-day patterns, most "standard" first (evenly spread, e.g. MTh, TF, MWF). */
-export function dayPatterns(days: Day[], meetings: number): Day[][] {
-  const n = days.length;
-  const k = Math.min(Math.max(1, meetings), n);
-  const combos: number[][] = [];
-  const rec = (startIdx: number, acc: number[]) => {
-    if (acc.length === k) {
-      combos.push([...acc]);
-      return;
+export const assignmentHours = (a: { days: Day[]; start: number | null; end: number | null }) => scheduledHours(a);
+
+export function teacherUnits(schedule: Schedule | null, teacherId: string): number {
+  if (!schedule) return 0;
+  return schedule.assignments.filter((a) => a.teacherId === teacherId && hasTime(a)).reduce((n, a) => n + a.units, 0);
+}
+
+export function fmtNum(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+// ---------------------------------------------------------------------------
+// Keeping the schedule in step with the subject list
+// ---------------------------------------------------------------------------
+
+function fromSubject(s: Subject): Omit<Assignment, 'id' | 'teacherId' | 'roomId' | 'locked'> {
+  return {
+    subjectId: s.id,
+    subjectCode: s.code,
+    section: s.section,
+    component: s.component,
+    days: sortDays(s.days),
+    start: s.start,
+    end: s.end,
+    units: s.units,
+  };
+}
+
+/**
+ * Subjects carry the days and times. After a subject is edited, added or removed,
+ * bring the schedule's copies up to date (new subjects appear unassigned).
+ */
+export function syncSchedule(data: AppData): AppData {
+  if (!data.schedule) return data;
+  const byId = new Map(data.schedule.assignments.map((a) => [a.subjectId, a]));
+  let changed = data.schedule.assignments.length !== data.subjects.length;
+  const assignments = data.subjects.map((s) => {
+    const a = byId.get(s.id);
+    const fresh = fromSubject(s);
+    if (!a) {
+      changed = true;
+      return { ...fresh, id: newId(), teacherId: null, roomId: null, locked: false };
     }
-    for (let i = startIdx; i < n; i++) rec(i + 1, [...acc, i]);
-  };
-  rec(0, []);
-  const score = (c: number[]) => {
-    if (c.length === 1) return 0;
-    const ideal = n / k;
-    const gaps = c.slice(1).map((v, i) => v - c[i]);
-    return gaps.reduce((sum, g) => sum + Math.abs(g - ideal), 0);
-  };
-  return combos
-    .map((c) => ({ c, s: score(c) }))
-    .sort((a, b) => a.s - b.s || a.c[0] - b.c[0])
-    .map(({ c }) => c.map((i) => days[i]));
+    const same =
+      a.subjectCode === fresh.subjectCode &&
+      a.section === fresh.section &&
+      a.component === fresh.component &&
+      a.start === fresh.start &&
+      a.end === fresh.end &&
+      a.units === fresh.units &&
+      a.days.join() === fresh.days.join();
+    if (same) return a;
+    changed = true;
+    return { ...a, ...fresh };
+  });
+  return changed ? { ...data, schedule: { ...data.schedule, assignments } } : data;
 }
 
 // ---------------------------------------------------------------------------
@@ -129,247 +137,254 @@ export function dayPatterns(days: Day[], meetings: number): Day[][] {
 // ---------------------------------------------------------------------------
 
 class Occupancy {
-  private map = new Map<string, Array<[number, number]>>();
-  add(key: string, day: Day, start: number, end: number) {
-    const k = `${key}|${day}`;
-    const list = this.map.get(k) ?? [];
-    list.push([start, end]);
-    this.map.set(k, list);
+  private map = new Map<string, Array<[number, number, string]>>();
+  add(key: string, days: Day[], start: number, end: number, tag: string) {
+    for (const d of days) {
+      const k = `${key}|${d}`;
+      const list = this.map.get(k) ?? [];
+      list.push([start, end, tag]);
+      this.map.set(k, list);
+    }
   }
-  isFree(key: string, day: Day, start: number, end: number): boolean {
-    const list = this.map.get(`${key}|${day}`);
-    return !list || !list.some(([s, e]) => overlaps(s, e, start, end));
+  remove(key: string, tag: string) {
+    for (const [k, list] of this.map) {
+      if (k.startsWith(`${key}|`))
+        this.map.set(
+          k,
+          list.filter((x) => x[2] !== tag),
+        );
+    }
   }
-  touches(key: string, day: Day, start: number, end: number): boolean {
-    const list = this.map.get(`${key}|${day}`);
-    return !!list && list.some(([s, e]) => s === end || e === start);
+  clashes(key: string, days: Day[], start: number, end: number, ignoreTag?: string): string[] {
+    const out = new Set<string>();
+    for (const d of days)
+      for (const [s, e, tag] of this.map.get(`${key}|${d}`) ?? [])
+        if (tag !== ignoreTag && overlaps(s, e, start, end)) out.add(tag);
+    return [...out];
+  }
+  minutesOn(key: string, day: Day): number {
+    return (this.map.get(`${key}|${day}`) ?? []).reduce((n, [s, e]) => n + (e - s), 0);
   }
 }
 
-const groupKey = (group: string, section: string) => `G|${norm(group)}|${section}`;
-
 // ---------------------------------------------------------------------------
-// Generator
+// Generator: the times are fixed; pick a room (if not given) and a teacher.
 // ---------------------------------------------------------------------------
 
-interface Task {
-  subject: Subject;
-  section: string;
-  duration: number;
-  qualified: Teacher[];
-  rooms: Room[];
+interface Ctx {
+  data: AppData;
+  teacherOcc: Occupancy;
+  load: Map<string, number>;
+  byId: Map<string, Assignment>;
+}
+
+type Verdict = { ok: true; score: number } | { ok: false; reason: string };
+
+/** Can teacher t take assignment a, given everything already booked? Lower score is better. */
+function evaluate(ctx: Ctx, t: Teacher, a: Assignment): Verdict {
+  const { settings } = ctx.data;
+  if (!hasTime(a)) return { ok: false, reason: 'no time set' };
+  if (a.days.some((d) => t.unavailableDays.includes(d))) return { ok: false, reason: 'unavailable that day' };
+  const load = ctx.load.get(t.id) ?? 0;
+  if (load + a.units > t.targetUnits + 1e-9) return { ok: false, reason: 'would go over target units' };
+  if (ctx.teacherOcc.clashes(t.id, a.days, a.start!, a.end!).length) return { ok: false, reason: 'busy at that time' };
+  if (settings.maxHoursPerDay > 0) {
+    const len = a.end! - a.start!;
+    if (a.days.some((d) => ctx.teacherOcc.minutesOn(t.id, d) + len > settings.maxHoursPerDay * 60))
+      return { ok: false, reason: 'daily hour limit' };
+  }
+  const preferred = withinPreferred(t, a.days, a.start!, a.end!);
+  if (!preferred && !settings.allowOutsidePreference) return { ok: false, reason: 'outside preferred times' };
+  let score = 0;
+  if (!preferred) score += 100;
+  const pref = a.component ? componentPref(t, a.subjectCode) : undefined;
+  if (pref && pref === a.component) score -= 20;
+  if (pref && pref !== a.component) score += 30;
+  // Fill teachers toward their target evenly.
+  score += ((load + a.units) / Math.max(1, t.targetUnits)) * 40;
+  return { ok: true, score };
+}
+
+function book(ctx: Ctx, a: Assignment) {
+  ctx.teacherOcc.add(a.teacherId!, a.days, a.start!, a.end!, a.id);
+  ctx.load.set(a.teacherId!, (ctx.load.get(a.teacherId!) ?? 0) + a.units);
+}
+
+function unbook(ctx: Ctx, a: Assignment) {
+  ctx.teacherOcc.remove(a.teacherId!, a.id);
+  ctx.load.set(a.teacherId!, (ctx.load.get(a.teacherId!) ?? 0) - a.units);
+}
+
+function bestTeacher(ctx: Ctx, candidates: Teacher[], a: Assignment, exclude?: string): Teacher | null {
+  let best: { t: Teacher; score: number } | null = null;
+  for (const t of candidates) {
+    if (t.id === exclude) continue;
+    const v = evaluate(ctx, t, a);
+    if (v.ok && (!best || v.score < best.score)) best = { t, score: v.score };
+  }
+  return best?.t ?? null;
 }
 
 export function generateSchedule(data: AppData): Schedule {
   const { subjects, teachers, rooms, settings } = data;
-  const subjectByCode = new Map(subjects.map((s) => [norm(s.code), s]));
+  const prev = new Map((data.schedule?.assignments ?? []).map((a) => [a.subjectId, a]));
+  const teacherById = new Map(teachers.map((t) => [t.id, t]));
+  const roomById = new Map(rooms.map((r) => [r.id, r]));
+  const roomByName = new Map(rooms.map((r) => [norm(r.name), r]));
+  const subjectById = new Map(subjects.map((s) => [s.id, s]));
 
-  const teacherOcc = new Occupancy();
+  const assignments: Assignment[] = subjects.map((s) => {
+    const old = prev.get(s.id);
+    const keep = !!old?.locked;
+    return {
+      ...fromSubject(s),
+      id: old?.id ?? newId(),
+      teacherId: keep && old!.teacherId && teacherById.has(old!.teacherId) ? old!.teacherId : null,
+      roomId: keep && old!.roomId && roomById.has(old!.roomId) ? old!.roomId : null,
+      locked: keep,
+    };
+  });
+
+  // ---- rooms ---------------------------------------------------------------
   const roomOcc = new Occupancy();
-  const groupOcc = new Occupancy();
-  const teacherLoad = new Map<string, number>();
-  const teacherDaily = new Map<string, number>();
-
-  const book = (a: Assignment, subject: Subject | undefined) => {
-    if (!isPlaced(a)) return;
-    for (const d of a.days) {
-      teacherOcc.add(a.teacherId!, d, a.start!, a.end!);
-      roomOcc.add(a.roomId!, d, a.start!, a.end!);
-      if (subject?.group) groupOcc.add(groupKey(subject.group, a.section), d, a.start!, a.end!);
-      const dk = `${a.teacherId}|${d}`;
-      teacherDaily.set(dk, (teacherDaily.get(dk) ?? 0) + (a.end! - a.start!));
-    }
-    teacherLoad.set(a.teacherId!, (teacherLoad.get(a.teacherId!) ?? 0) + assignmentMinutes(a));
-  };
-
-  // Keep locked assignments that still refer to a known subject.
-  const kept: Assignment[] = (data.schedule?.assignments ?? []).filter(
-    (a) => a.locked && subjectByCode.has(norm(a.subjectCode)),
-  );
-  const keptKeys = new Set(kept.map((a) => `${norm(a.subjectCode)}|${a.section}`));
-  kept.forEach((a) => book(a, subjectByCode.get(norm(a.subjectCode))));
-
-  const tasks: Task[] = [];
-  for (const subject of subjects) {
-    const count = Math.max(0, Math.round(subject.sections || 0));
-    for (let i = 0; i < count; i++) {
-      const section = sectionLabel(i);
-      if (keptKeys.has(`${norm(subject.code)}|${section}`)) continue;
-      tasks.push({
-        subject,
-        section,
-        duration: sessionMinutes(subject, settings),
-        qualified: qualifiedTeachers(teachers, subject.code),
-        rooms: roomsOfType(rooms, subject.roomType),
-      });
-    }
+  for (const a of assignments) {
+    if (!hasTime(a)) continue;
+    const named = subjectById.get(a.subjectId)?.room;
+    if (!a.roomId && named) a.roomId = roomByName.get(norm(named))?.id ?? null;
+    if (a.roomId) roomOcc.add(a.roomId, a.days, a.start!, a.end!, a.id);
   }
-
-  // Most constrained first: fewest teachers, fewest rooms, longest weekly time.
-  tasks.sort(
-    (a, b) =>
-      a.qualified.length - b.qualified.length ||
-      a.rooms.length - b.rooms.length ||
-      b.duration * b.subject.meetingsPerWeek - a.duration * a.subject.meetingsPerWeek ||
-      a.subject.code.localeCompare(b.subject.code) ||
-      a.section.localeCompare(b.section),
-  );
-
-  const window = schoolWindow(settings);
-  const slot = settings.slotMinutes || 30;
-  const maxDaily = settings.maxHoursPerDay > 0 ? settings.maxHoursPerDay * 60 : Infinity;
-  const sortedRoomsCache = new Map<string, Room[]>();
-  const results: Assignment[] = [...kept];
-
-  for (const task of tasks) {
-    const { subject, section, duration, qualified } = task;
-    const base: Assignment = {
-      id: newId(),
-      subjectCode: subject.code,
-      section,
-      teacherId: null,
-      roomId: null,
-      days: [],
-      start: null,
-      end: null,
-      locked: false,
-    };
-
-    if (qualified.length === 0) {
-      results.push({ ...base, note: `No teacher is listed as able to teach ${subject.code}.` });
-      continue;
-    }
-    if (task.rooms.length === 0) {
-      results.push({ ...base, note: `No room of type "${subject.roomType || '(blank)'}" exists.` });
-      continue;
-    }
-
-    const weekly = duration * Math.max(1, Math.round(subject.meetingsPerWeek || 1));
-    const withCapacity = qualified.filter((t) => (teacherLoad.get(t.id) ?? 0) + weekly <= t.maxHours * 60);
-    if (withCapacity.length === 0) {
-      results.push({
-        ...base,
-        note: `All qualified teachers (${qualified.map((t) => t.name).join(', ')}) would go over their max load.`,
-      });
-      continue;
-    }
-
-    const roomKey = norm(subject.roomType);
-    let candidateRooms = sortedRoomsCache.get(roomKey);
-    if (!candidateRooms) {
-      candidateRooms = [...task.rooms].sort(
-        (a, b) => (a.capacity ?? Infinity) - (b.capacity ?? Infinity) || a.name.localeCompare(b.name),
+  const needRoom = assignments
+    .filter((a) => hasTime(a) && !a.roomId && !subjectById.get(a.subjectId)?.room)
+    .sort((a, b) => assignmentHours(b) - assignmentHours(a));
+  for (const a of needRoom) {
+    const room = roomsFor(rooms, a)
+      .sort((x, y) => (x.capacity ?? Infinity) - (y.capacity ?? Infinity) || x.name.localeCompare(y.name))
+      .find(
+        (r) =>
+          a.days.every((d) => roomAvailable(r, d, a.start!, a.end!, settings)) &&
+          roomOcc.clashes(r.id, a.days, a.start!, a.end!).length === 0,
       );
-      sortedRoomsCache.set(roomKey, candidateRooms);
+    if (room) {
+      a.roomId = room.id;
+      roomOcc.add(room.id, a.days, a.start!, a.end!, a.id);
     }
-
-    const patterns = dayPatterns(settings.days, subject.meetingsPerWeek);
-    const passes = settings.allowOutsidePreference ? [true, false] : [true];
-    type Best = { score: number; teacher: Teacher; days: Day[]; start: number; room: Room };
-    let best = null as Best | null;
-
-    for (const preferredOnly of passes) {
-      for (const teacher of withCapacity) {
-        const loadRatio = (teacherLoad.get(teacher.id) ?? 0) / Math.max(1, teacher.maxHours * 60);
-        for (const [patternIdx, days] of patterns.entries()) {
-          if (days.some((d) => teacher.unavailableDays.includes(d))) continue;
-          if (days.some((d) => (teacherDaily.get(`${teacher.id}|${d}`) ?? 0) + duration > maxDaily)) continue;
-          for (let start = window.start; start + duration <= window.end; start += slot) {
-            const end = start + duration;
-            const preferred = withinPreferred(teacher, start, end, settings);
-            if (preferredOnly && !preferred) continue;
-            if (!days.every((d) => teacherOcc.isFree(teacher.id, d, start, end))) continue;
-            if (subject.group && !days.every((d) => groupOcc.isFree(groupKey(subject.group, section), d, start, end)))
-              continue;
-            const room = candidateRooms!.find((r) =>
-              days.every((d) => roomAvailable(r, d, start, end, settings) && roomOcc.isFree(r.id, d, start, end)),
-            );
-            if (!room) continue;
-            // Lower is better.
-            let score = loadRatio * 100 + patternIdx * 4 + (start - window.start) / 60;
-            const adjacent = days.filter((d) => teacherOcc.touches(teacher.id, d, start, end)).length;
-            score -= adjacent * 3;
-            if (!best || score < best.score) best = { score, teacher, days, start, room };
-          }
-        }
-      }
-      if (best) break;
-    }
-
-    if (!best) {
-      const names = withCapacity.map((t) => t.name).join(', ');
-      const extra = settings.allowOutsidePreference
-        ? ''
-        : ' Turning on "Allow classes outside preferred time" in Settings may help.';
-      results.push({
-        ...base,
-        note: `No free time found where a qualified teacher (${names}), a ${subject.roomType} room${
-          subject.group ? ` and group ${subject.group}-${section}` : ''
-        } are all available.${extra}`,
-      });
-      continue;
-    }
-
-    const b = best;
-    const placed: Assignment = {
-      ...base,
-      teacherId: b.teacher.id,
-      roomId: b.room.id,
-      days: sortDays(b.days),
-      start: b.start,
-      end: b.start + duration,
-    };
-    book(placed, subject);
-    results.push(placed);
   }
 
-  results.sort((a, b) => a.subjectCode.localeCompare(b.subjectCode) || a.section.localeCompare(b.section));
-  return { generatedAt: new Date().toISOString(), assignments: results };
+  // ---- teachers ------------------------------------------------------------
+  const ctx: Ctx = { data, teacherOcc: new Occupancy(), load: new Map(), byId: new Map(assignments.map((a) => [a.id, a])) };
+  for (const a of assignments) if (a.teacherId && hasTime(a)) book(ctx, a);
+
+  const todo = assignments
+    .filter((a) => !a.teacherId && hasTime(a))
+    .map((a) => ({ a, q: qualifiedTeachers(teachers, a.subjectCode) }))
+    .sort((x, y) => x.q.length - y.q.length || y.a.units - x.a.units || (x.a.start ?? 0) - (y.a.start ?? 0));
+
+  const failed: Array<{ a: Assignment; q: Teacher[] }> = [];
+  for (const item of todo) {
+    const t = bestTeacher(ctx, item.q, item.a);
+    if (t) {
+      item.a.teacherId = t.id;
+      book(ctx, item.a);
+    } else failed.push(item);
+  }
+
+  // ---- repair: free a qualified teacher by handing one of their classes to someone else
+  for (const { a, q } of failed) {
+    let done = false;
+    for (const t of q) {
+      if (done) break;
+      const clashing = ctx.teacherOcc.clashes(t.id, a.days, a.start!, a.end!);
+      const pool = clashing.length ? clashing : assignments.filter((x) => x.teacherId === t.id).map((x) => x.id);
+      for (const bid of pool) {
+        const b = ctx.byId.get(bid)!;
+        if (b.locked) continue;
+        unbook(ctx, b);
+        b.teacherId = null;
+        const okForA = evaluate(ctx, t, a).ok;
+        if (okForA) {
+          a.teacherId = t.id;
+          book(ctx, a);
+          const t2 = bestTeacher(ctx, qualifiedTeachers(teachers, b.subjectCode), b, t.id);
+          if (t2) {
+            b.teacherId = t2.id;
+            book(ctx, b);
+            done = true;
+            break;
+          }
+          unbook(ctx, a);
+          a.teacherId = null;
+        }
+        b.teacherId = t.id;
+        book(ctx, b);
+      }
+    }
+  }
+
+  // ---- notes for what is left --------------------------------------------
+  for (const a of assignments) {
+    if (!hasTime(a)) {
+      a.note = 'This subject has no days or time set. Add them in the Subjects tab.';
+      continue;
+    }
+    const notes: string[] = [];
+    if (!a.roomId) {
+      const named = subjectById.get(a.subjectId)?.room;
+      notes.push(
+        named && !roomByName.has(norm(named))
+          ? `Room "${named}" is not in the room list.`
+          : `No ${roomTypeLabel(a)} room is free on ${formatDaysShort(a.days)} ${formatRange(a.start, a.end)}.`,
+      );
+    }
+    if (!a.teacherId) {
+      const q = qualifiedTeachers(teachers, a.subjectCode);
+      if (q.length === 0) notes.push(`No teacher is listed as able to teach ${a.subjectCode}.`);
+      else
+        notes.push(
+          `No qualified teacher is free (${q
+            .map((t) => {
+              const v = evaluate(ctx, t, a);
+              return `${t.name}: ${v.ok ? 'available' : v.reason}`;
+            })
+            .join('; ')}).`,
+        );
+    }
+    if (notes.length) a.note = notes.join(' ');
+  }
+
+  return { generatedAt: new Date().toISOString(), assignments };
 }
 
 // ---------------------------------------------------------------------------
 // Validation: conflicts the chair must resolve, and warnings worth a look.
 // ---------------------------------------------------------------------------
 
-export function describeAssignment(a: Assignment): string {
-  return `${a.subjectCode}-${a.section}`;
-}
-
 export function validate(data: AppData): Issue[] {
   const { subjects, teachers, rooms, settings, schedule } = data;
   const issues: Issue[] = [];
-  const subjectByCode = new Map(subjects.map((s) => [norm(s.code), s]));
+  const codes = new Set(subjects.map((s) => norm(s.code)));
   const teacherById = new Map(teachers.map((t) => [t.id, t]));
   const roomById = new Map(rooms.map((r) => [r.id, r]));
+  const subjectById = new Map(subjects.map((s) => [s.id, s]));
 
   // --- input checks -------------------------------------------------------
-  const dupes = <T,>(items: T[], key: (t: T) => string) => {
-    const seen = new Map<string, number>();
-    items.forEach((i) => seen.set(norm(key(i)), (seen.get(norm(key(i))) ?? 0) + 1));
-    return [...seen.entries()].filter(([k, n]) => k && n > 1).map(([k]) => k);
-  };
-  dupes(subjects, (s) => s.code).forEach((c) =>
-    issues.push({ severity: 'warning', message: `Subject code "${c.toUpperCase()}" is listed more than once.` }),
-  );
-  dupes(rooms, (r) => r.name).forEach((c) =>
-    issues.push({ severity: 'warning', message: `Room "${c}" is listed more than once.` }),
-  );
-  dupes(teachers, (t) => t.name).forEach((c) =>
-    issues.push({ severity: 'warning', message: `Teacher "${c}" is listed more than once.` }),
-  );
-  // Once a schedule exists, unplaced sections carry these reasons themselves.
-  for (const s of schedule ? [] : subjects) {
-    if (qualifiedTeachers(teachers, s.code).length === 0)
-      issues.push({ severity: 'conflict', subjectCode: s.code, message: `${s.code}: no teacher can teach this subject.` });
-    if (roomsOfType(rooms, s.roomType).length === 0)
+  const seen = new Map<string, number>();
+  for (const s of subjects) {
+    const k = classLabel({ subjectCode: s.code.toUpperCase(), section: s.section.toUpperCase(), component: s.component });
+    seen.set(k, (seen.get(k) ?? 0) + 1);
+  }
+  for (const [k, n] of seen) if (n > 1) issues.push({ severity: 'warning', message: `${k} is listed ${n} times.` });
+  for (const s of subjects) {
+    if (!hasTime(s)) continue;
+    const h = scheduledHours(s);
+    if (Math.abs(h - s.units) > 0.01)
       issues.push({
-        severity: 'conflict',
+        severity: 'warning',
         subjectCode: s.code,
-        message: `${s.code}: no room of type "${s.roomType || '(blank)'}".`,
+        message: `${classLabel({ subjectCode: s.code, section: s.section, component: s.component })}: ${fmtNum(s.units)} units, but its schedule (${formatDaysShort(s.days)} ${formatRange(s.start, s.end)}) is ${fmtNum(h)} hours a week.`,
       });
   }
   for (const t of teachers) {
-    const unknown = t.subjects.filter((c) => !subjectByCode.has(norm(c)));
+    const unknown = t.subjects.filter((c) => !codes.has(norm(c)));
     if (unknown.length)
       issues.push({
         severity: 'warning',
@@ -377,240 +392,206 @@ export function validate(data: AppData): Issue[] {
         message: `${t.name} lists subject(s) not in the subject list: ${unknown.join(', ')}.`,
       });
   }
-
-  if (!schedule) return issues;
+  if (!schedule) {
+    for (const s of subjects)
+      if (!hasTime(s))
+        issues.push({
+          severity: 'conflict',
+          subjectCode: s.code,
+          message: `${classLabel({ subjectCode: s.code, section: s.section, component: s.component })} has no days or time.`,
+        });
+    for (const code of codes)
+      if (qualifiedTeachers(teachers, code).length === 0)
+        issues.push({ severity: 'conflict', subjectCode: code, message: `${code.toUpperCase()}: no teacher can teach this subject.` });
+    return issues;
+  }
 
   // --- schedule checks ----------------------------------------------------
-  const placed = schedule.assignments.filter(isPlaced);
   for (const a of schedule.assignments) {
     if (!isPlaced(a)) {
+      const what = !hasTime(a)
+        ? 'has no time'
+        : !a.teacherId && !a.roomId
+          ? 'has no teacher or room'
+          : !a.teacherId
+            ? 'has no teacher'
+            : 'has no room';
       issues.push({
         severity: 'conflict',
         assignmentId: a.id,
         subjectCode: a.subjectCode,
-        message: `${describeAssignment(a)} is not scheduled.${a.note ? ' ' + a.note : ''}`,
+        message: `${classLabel(a)} ${what}.${a.note ? ' ' + a.note : ''}`,
       });
     }
   }
 
-  // Missing sections (subject sections increased after generating).
-  for (const s of subjects) {
-    for (let i = 0; i < s.sections; i++) {
-      const sec = sectionLabel(i);
-      if (!schedule.assignments.some((a) => norm(a.subjectCode) === norm(s.code) && a.section === sec))
-        issues.push({
-          severity: 'warning',
-          subjectCode: s.code,
-          message: `${s.code}-${sec} is not in the schedule yet. Generate again to add it.`,
-        });
-    }
-  }
-
-  const pairCheck = (
-    keyOf: (a: Assignment) => string | null,
-    label: (a: Assignment, b: Assignment) => string,
-  ) => {
+  const timed = schedule.assignments.filter(hasTime);
+  const pairCheck = (keyOf: (a: Assignment) => string | null, label: (a: Assignment, b: Assignment) => string) => {
     const byKey = new Map<string, Assignment[]>();
-    for (const a of placed) {
+    for (const a of timed) {
       const k = keyOf(a);
-      if (!k) continue;
-      byKey.set(k, [...(byKey.get(k) ?? []), a]);
+      if (k) byKey.set(k, [...(byKey.get(k) ?? []), a]);
     }
-    for (const list of byKey.values()) {
+    for (const list of byKey.values())
       for (let i = 0; i < list.length; i++)
         for (let j = i + 1; j < list.length; j++) {
           const a = list[i];
           const b = list[j];
-          const shared = a.days.filter((d) => b.days.includes(d));
-          if (shared.length && overlaps(a.start!, a.end!, b.start!, b.end!)) {
+          if (a.days.some((d) => b.days.includes(d)) && overlaps(a.start!, a.end!, b.start!, b.end!)) {
             issues.push({ severity: 'conflict', assignmentId: a.id, message: label(a, b) });
             issues.push({ severity: 'conflict', assignmentId: b.id, message: label(b, a) });
           }
         }
-    }
   };
   const when = (a: Assignment) => `${formatDaysShort(a.days)} ${formatRange(a.start, a.end)}`;
   pairCheck(
     (a) => a.teacherId,
-    (a, b) =>
-      `${teacherById.get(a.teacherId!)?.name ?? 'Teacher'} is double-booked: ${describeAssignment(a)} and ${describeAssignment(b)} (${when(b)}).`,
+    (a, b) => `${teacherById.get(a.teacherId!)?.name ?? 'Teacher'} is double-booked: ${classLabel(a)} and ${classLabel(b)} (${when(b)}).`,
   );
   pairCheck(
     (a) => a.roomId,
-    (a, b) =>
-      `Room ${roomById.get(a.roomId!)?.name ?? '?'} is double-booked: ${describeAssignment(a)} and ${describeAssignment(b)} (${when(b)}).`,
+    (a, b) => `Room ${roomById.get(a.roomId!)?.name ?? '?'} is double-booked: ${classLabel(a)} and ${classLabel(b)} (${when(b)}).`,
   );
   pairCheck(
     (a) => {
-      const g = subjectByCode.get(norm(a.subjectCode))?.group;
-      return g ? groupKey(g, a.section) : null;
+      const g = subjectById.get(a.subjectId)?.group;
+      return g ? `${norm(g)}|${norm(a.section)}` : null;
     },
     (a, b) =>
-      `Students of ${subjectByCode.get(norm(a.subjectCode))?.group}-${a.section} have overlapping classes: ${describeAssignment(a)} and ${describeAssignment(b)}.`,
+      `Students of ${subjectById.get(a.subjectId)?.group}-${a.section} have overlapping classes: ${classLabel(a)} and ${classLabel(b)}.`,
   );
 
-  // Per-assignment checks
-  for (const a of placed) {
-    const t = teacherById.get(a.teacherId!);
-    const r = roomById.get(a.roomId!);
-    const s = subjectByCode.get(norm(a.subjectCode));
-    const tag = describeAssignment(a);
+  for (const a of timed) {
+    const tag = classLabel(a);
+    const r = a.roomId ? roomById.get(a.roomId) : undefined;
+    if (a.roomId && !r) issues.push({ severity: 'conflict', assignmentId: a.id, message: `${tag}: assigned room no longer exists.` });
+    if (r) {
+      const unavailable = a.days.filter((d) => !roomAvailable(r, d, a.start!, a.end!, settings));
+      if (unavailable.length)
+        issues.push({
+          severity: 'conflict',
+          assignmentId: a.id,
+          message: `${tag}: room ${r.name} is not available on ${unavailable.join(', ')} at ${formatRange(a.start, a.end)}.`,
+        });
+      if (isLabRoom(r) !== needsLab(a))
+        issues.push({
+          severity: 'warning',
+          assignmentId: a.id,
+          message: `${tag}: needs a ${roomTypeLabel(a)} room but ${r.name} is ${r.type}.`,
+        });
+    }
+    if (!a.teacherId) continue;
+    const t = teacherById.get(a.teacherId);
     if (!t) {
       issues.push({ severity: 'conflict', assignmentId: a.id, message: `${tag}: assigned teacher no longer exists.` });
       continue;
     }
-    if (!r) {
-      issues.push({ severity: 'conflict', assignmentId: a.id, message: `${tag}: assigned room no longer exists.` });
-      continue;
-    }
-    if (!s) issues.push({ severity: 'warning', assignmentId: a.id, message: `${tag}: subject is no longer in the subject list.` });
     if (!teacherCanTeach(t, a.subjectCode))
       issues.push({ severity: 'warning', assignmentId: a.id, message: `${tag}: ${t.name} is not listed for ${a.subjectCode}.` });
     const badDays = a.days.filter((d) => t.unavailableDays.includes(d));
     if (badDays.length)
-      issues.push({
-        severity: 'conflict',
-        assignmentId: a.id,
-        message: `${tag}: ${t.name} is unavailable on ${badDays.join(', ')}.`,
-      });
-    if (!withinPreferred(t, a.start!, a.end!, settings))
+      issues.push({ severity: 'conflict', assignmentId: a.id, message: `${tag}: ${t.name} is unavailable on ${badDays.join(', ')}.` });
+    if (!withinPreferred(t, a.days, a.start!, a.end!))
       issues.push({
         severity: 'warning',
         assignmentId: a.id,
         teacherId: t.id,
-        message: `${tag}: outside ${t.name}'s preferred time (${t.preferred.join(', ')}).`,
+        message: `${tag} (${when(a)}): outside ${t.name}'s preferred times.`,
       });
-    const unavailable = a.days.filter((d) => !roomAvailable(r, d, a.start!, a.end!, settings));
-    if (unavailable.length)
-      issues.push({
-        severity: 'conflict',
-        assignmentId: a.id,
-        message: `${tag}: room ${r.name} is not available on ${unavailable.join(', ')} at ${formatRange(a.start, a.end)}.`,
-      });
-    if (s && norm(s.roomType) !== norm(r.type))
+    const pref = a.component ? componentPref(t, a.subjectCode) : undefined;
+    if (pref && pref !== a.component)
       issues.push({
         severity: 'warning',
         assignmentId: a.id,
-        message: `${tag}: needs a ${s.roomType} room but ${r.name} is ${r.type}.`,
+        teacherId: t.id,
+        message: `${tag}: ${t.name} prefers the ${pref === 'Lab' ? 'laboratory' : 'lecture'} part of ${a.subjectCode}.`,
       });
   }
 
-  // Teacher load checks
   for (const t of teachers) {
-    const mine = placed.filter((a) => a.teacherId === t.id);
-    const minutes = mine.reduce((n, a) => n + assignmentMinutes(a), 0);
-    if (minutes > t.maxHours * 60)
+    const mine = timed.filter((a) => a.teacherId === t.id);
+    const units = mine.reduce((n, a) => n + a.units, 0);
+    // The generator never goes past the target, but the chair may assign more by hand.
+    if (units > t.targetUnits + 1e-9)
       issues.push({
-        severity: 'conflict',
+        severity: 'warning',
         teacherId: t.id,
-        message: `${t.name} has ${fmtHours(minutes)} h, over the max load of ${t.maxHours} h.`,
+        message: `${t.name} is overloaded: ${fmtNum(units)} units against a target of ${fmtNum(t.targetUnits)}.`,
       });
-    if (settings.maxHoursPerDay > 0) {
+    else if (units < t.targetUnits - 1e-9)
+      issues.push({
+        severity: 'warning',
+        teacherId: t.id,
+        message:
+          units === 0
+            ? `${t.name} has no classes yet (target ${fmtNum(t.targetUnits)} units).`
+            : `${t.name} is underloaded: ${fmtNum(units)} of ${fmtNum(t.targetUnits)} target units.`,
+      });
+    if (settings.maxHoursPerDay > 0)
       for (const d of settings.days) {
         const daily = mine.filter((a) => a.days.includes(d)).reduce((n, a) => n + (a.end! - a.start!), 0);
         if (daily > settings.maxHoursPerDay * 60)
           issues.push({
             severity: 'warning',
             teacherId: t.id,
-            message: `${t.name} teaches ${fmtHours(daily)} h on ${d}, more than the ${settings.maxHoursPerDay} h daily limit.`,
+            message: `${t.name} teaches ${fmtNum(daily / 60)} h on ${d}, more than the ${settings.maxHoursPerDay} h daily limit.`,
           });
       }
-    }
-    if (mine.length === 0)
-      issues.push({ severity: 'warning', teacherId: t.id, message: `${t.name} has no classes assigned.` });
   }
-
   return issues;
 }
 
-export function fmtHours(minutes: number): string {
-  const h = minutes / 60;
-  return Number.isInteger(h) ? String(h) : h.toFixed(1);
-}
-
-export function teacherMinutes(schedule: Schedule | null, teacherId: string): number {
-  if (!schedule) return 0;
-  return schedule.assignments
-    .filter((a) => a.teacherId === teacherId && isPlaced(a))
-    .reduce((n, a) => n + assignmentMinutes(a), 0);
-}
-
 // ---------------------------------------------------------------------------
-// Suggestions for fixing one assignment by hand
+// Options for staffing one class by hand
 // ---------------------------------------------------------------------------
 
-export interface SlotSuggestion {
-  teacherId: string;
-  roomId: string;
-  days: Day[];
-  start: number;
-  end: number;
+export interface TeacherOption {
+  teacher: Teacher;
+  qualified: boolean;
+  free: boolean;
+  reason: string;
   preferred: boolean;
-  overLoad: boolean;
+  prefersOther: boolean;
+  units: number;
 }
 
-/**
- * Free (teacher, days, time, room) options for one assignment, given everything else stays put.
- * Includes teachers who would go over their max load (flagged) so the chair can decide.
- */
-export function suggestSlots(data: AppData, assignment: Assignment, limit = 12): SlotSuggestion[] {
-  const { subjects, teachers, rooms, settings, schedule } = data;
-  const subject = subjects.find((s) => norm(s.code) === norm(assignment.subjectCode));
-  if (!subject || !schedule) return [];
-  const others = schedule.assignments.filter((a) => a.id !== assignment.id && isPlaced(a));
-  const subjectByCode = new Map(subjects.map((s) => [norm(s.code), s]));
-  const teacherOcc = new Occupancy();
-  const roomOcc = new Occupancy();
-  const groupOcc = new Occupancy();
-  const load = new Map<string, number>();
-  for (const a of others) {
-    const g = subjectByCode.get(norm(a.subjectCode))?.group;
-    for (const d of a.days) {
-      teacherOcc.add(a.teacherId!, d, a.start!, a.end!);
-      roomOcc.add(a.roomId!, d, a.start!, a.end!);
-      if (g) groupOcc.add(groupKey(g, a.section), d, a.start!, a.end!);
-    }
-    load.set(a.teacherId!, (load.get(a.teacherId!) ?? 0) + assignmentMinutes(a));
-  }
-  const duration = sessionMinutes(subject, settings);
-  const weekly = duration * Math.max(1, Math.round(subject.meetingsPerWeek || 1));
-  const window = schoolWindow(settings);
-  const slot = settings.slotMinutes || 30;
-  const candidateRooms = roomsOfType(rooms, subject.roomType);
-  const patterns = dayPatterns(settings.days, subject.meetingsPerWeek);
-  const out: Array<SlotSuggestion & { score: number }> = [];
+/** Every teacher, with whether they could take this class while everything else stays put. */
+export function teacherOptions(data: AppData, a: Assignment): TeacherOption[] {
+  const schedule = data.schedule;
+  if (!schedule || !hasTime(a)) return [];
+  const ctx: Ctx = { data, teacherOcc: new Occupancy(), load: new Map(), byId: new Map() };
+  for (const x of schedule.assignments) if (x.id !== a.id && x.teacherId && hasTime(x)) book(ctx, x);
+  return data.teachers
+    .map((t) => {
+      const v = evaluate(ctx, t, a);
+      const pref = a.component ? componentPref(t, a.subjectCode) : undefined;
+      return {
+        teacher: t,
+        qualified: teacherCanTeach(t, a.subjectCode),
+        free: v.ok,
+        reason: v.ok ? '' : v.reason,
+        preferred: withinPreferred(t, a.days, a.start!, a.end!),
+        prefersOther: !!pref && pref !== a.component,
+        units: ctx.load.get(t.id) ?? 0,
+        score: v.ok ? v.score : 1e9,
+      };
+    })
+    .sort(
+      (x, y) =>
+        Number(y.qualified) - Number(x.qualified) || x.score - y.score || x.teacher.name.localeCompare(y.teacher.name),
+    )
+    .map(({ score, ...rest }) => (void score, rest));
+}
 
-  for (const teacher of qualifiedTeachers(teachers, subject.code)) {
-    const overLoad = (load.get(teacher.id) ?? 0) + weekly > teacher.maxHours * 60;
-    for (const [pi, days] of patterns.entries()) {
-      if (days.some((d) => teacher.unavailableDays.includes(d))) continue;
-      for (let start = window.start; start + duration <= window.end; start += slot) {
-        const end = start + duration;
-        if (!days.every((d) => teacherOcc.isFree(teacher.id, d, start, end))) continue;
-        if (subject.group && !days.every((d) => groupOcc.isFree(groupKey(subject.group, assignment.section), d, start, end)))
-          continue;
-        const room = candidateRooms.find((r) =>
-          days.every((d) => roomAvailable(r, d, start, end, settings) && roomOcc.isFree(r.id, d, start, end)),
-        );
-        if (!room) continue;
-        const preferred = withinPreferred(teacher, start, end, settings);
-        const score = (preferred ? 0 : 1000) + (overLoad ? 2000 : 0) + pi * 10 + (start - window.start) / 30;
-        out.push({ teacherId: teacher.id, roomId: room.id, days: sortDays(days), start, end, preferred, overLoad, score });
-      }
-    }
-  }
-  out.sort((a, b) => a.score - b.score);
-  // Keep variety: at most 3 suggestions per teacher+pattern.
-  const seen = new Map<string, number>();
-  const picked: SlotSuggestion[] = [];
-  for (const o of out) {
-    const k = `${o.teacherId}|${o.days.join()}`;
-    if ((seen.get(k) ?? 0) >= 3) continue;
-    seen.set(k, (seen.get(k) ?? 0) + 1);
-    const { score: _score, ...rest } = o;
-    void _score;
-    picked.push(rest);
-    if (picked.length >= limit) break;
-  }
-  return picked;
+/** Rooms of the right type that are open and free for this class. */
+export function freeRooms(data: AppData, a: Assignment): Room[] {
+  if (!data.schedule || !hasTime(a)) return [];
+  const others = data.schedule.assignments.filter((x) => x.id !== a.id && x.roomId && hasTime(x));
+  return roomsFor(data.rooms, a).filter(
+    (r) =>
+      a.days.every((d) => roomAvailable(r, d, a.start!, a.end!, data.settings)) &&
+      !others.some(
+        (x) => x.roomId === r.id && x.days.some((d) => a.days.includes(d)) && overlaps(x.start!, x.end!, a.start!, a.end!),
+      ),
+  );
 }

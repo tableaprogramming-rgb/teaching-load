@@ -1,18 +1,16 @@
 import type { AppData, Settings } from './types';
 
+export const DATA_VERSION = 2;
+
 export const DEFAULT_SETTINGS: Settings = {
   institution: '',
   department: '',
   term: '',
   preparedBy: '',
   days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
-  periods: {
-    morning: { start: 7 * 60, end: 12 * 60 },
-    afternoon: { start: 12 * 60, end: 17 * 60 },
-    evening: { start: 17 * 60, end: 21 * 60 },
-  },
-  slotMinutes: 30,
-  maxHoursPerDay: 6,
+  dayStart: 7 * 60,
+  dayEnd: 21 * 60,
+  maxHoursPerDay: 8,
   allowOutsidePreference: true,
 };
 
@@ -31,13 +29,33 @@ export function newId(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 
-/** Merge a possibly-partial or older saved object into a complete AppData. */
+/** True when a saved object looks like this version's data (subjects with sections and times). */
+export function isCurrentShape(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  const r = raw as { subjects?: unknown[]; teachers?: unknown[] };
+  const s = r.subjects?.[0] as Record<string, unknown> | undefined;
+  const t = r.teachers?.[0] as Record<string, unknown> | undefined;
+  if (s && !('units' in s && 'section' in s)) return false;
+  if (t && !('targetUnits' in t)) return false;
+  return true;
+}
+
+/** Merge a possibly-partial saved object into a complete AppData. */
 export function normalizeData(raw: unknown): AppData {
   const base = emptyData();
   if (!raw || typeof raw !== 'object') return base;
   const r = raw as Partial<AppData>;
   return {
-    subjects: Array.isArray(r.subjects) ? r.subjects.map((s) => ({ ...s, group: s.group ?? '', id: s.id || newId() })) : [],
+    subjects: Array.isArray(r.subjects)
+      ? r.subjects.map((s) => ({
+          ...s,
+          component: s.component ?? '',
+          days: s.days ?? [],
+          room: s.room ?? '',
+          group: s.group ?? '',
+          id: s.id || newId(),
+        }))
+      : [],
     rooms: Array.isArray(r.rooms)
       ? r.rooms.map((x) => ({ ...x, capacity: x.capacity ?? null, availability: x.availability ?? [], id: x.id || newId() }))
       : [],
@@ -45,16 +63,13 @@ export function normalizeData(raw: unknown): AppData {
       ? r.teachers.map((t) => ({
           ...t,
           unavailableDays: t.unavailableDays ?? [],
-          preferred: t.preferred ?? [],
+          preferredTimes: t.preferredTimes ?? [],
+          componentPrefs: t.componentPrefs ?? {},
           subjects: t.subjects ?? [],
           id: t.id || newId(),
         }))
       : [],
-    settings: {
-      ...base.settings,
-      ...(r.settings ?? {}),
-      periods: { ...base.settings.periods, ...(r.settings?.periods ?? {}) },
-    },
+    settings: { ...base.settings, ...(r.settings ?? {}) },
     schedule: r.schedule && Array.isArray(r.schedule.assignments) ? r.schedule : null,
   };
 }

@@ -1,7 +1,5 @@
 room,type,capacity,days,start,end
 Rm 301,Lecture,40,Mon-Sat,7:00 AM,9:00 PM
 Rm 302,Lecture,40,Mon-Fri,7:00 AM,5:00 PM
-Rm 303,Lecture,35,Mon-Sat,7:00 AM,12:00 PM
-Rm 303,Lecture,35,Mon-Sat,5:00 PM,9:00 PM
 Lab A,Lab,30,Mon-Sat,7:00 AM,9:00 PM
 Lab B,Lab,30,Mon-Fri,8:00 AM,5:00 PM

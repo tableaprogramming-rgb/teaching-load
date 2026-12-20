@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { demoData, DEMO_COUNTS } from './demo';
 import { emptyData } from './defaults';
 import { clearStorage, configFromJson, configToJson, downloadText, loadFromStorage, pickTextFile, saveToStorage, slug } from './files';
-import { validate } from './scheduler';
+import { syncSchedule, validate } from './scheduler';
 import type { AppData } from './types';
 import { ask, tell } from './dialog';
 import { RoomsTab } from './components/RoomsTab';
@@ -35,7 +35,8 @@ export default function App() {
     return () => clearTimeout(t);
   }, [data]);
 
-  const update = (fn: (d: AppData) => AppData) => setData((d) => fn(d));
+  // Subjects own the days and times, so keep the schedule's copies in step after every change.
+  const update = (fn: (d: AppData) => AppData) => setData((d) => syncSchedule(fn(d)));
   const issues = useMemo(() => validate(data), [data]);
   const conflictCount = issues.filter((i) => i.severity === 'conflict').length;
   const isEmpty = !data.subjects.length && !data.rooms.length && !data.teachers.length;
@@ -86,7 +87,7 @@ export default function App() {
         </div>
         <div className="toolbar">
           <span className="muted small autosave" title="Your work is kept in this browser. Save a config file to keep a copy or move to another computer.">
-            {savedAt ? `Saved in browser ${savedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Autosaves in this browser'}
+            {savedAt ? `Saved in this browser only, ${savedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Saved in this browser only'}
           </span>
           <button
             className="demo"
@@ -132,7 +133,7 @@ export default function App() {
         {tab === 'schedule' && <ScheduleTab data={data} issues={issues} update={update} />}
       </main>
       <footer className="muted small">
-        Everything stays in your browser; nothing is uploaded. Use <strong>Save config</strong> to keep a copy.
+        Saved only in this browser. There is no cloud storage, so use <strong>Save config</strong> to download a copy of your work.
       </footer>
     </div>
   );

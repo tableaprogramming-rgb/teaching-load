@@ -6,12 +6,12 @@ interface Props {
 const STEPS: Array<{ title: string; body: string; tab: Parameters<Props['onGo']>[0] }> = [
   {
     title: 'Set up the term',
-    body: 'In Settings, enter your school, department, term and who prepared the schedule. Adjust school days and the morning, afternoon and evening hours if yours differ.',
+    body: 'In Settings, enter your school, department, term and who prepared the schedule. Adjust school days and school hours if yours differ.',
     tab: 'settings',
   },
   {
     title: 'Add your subjects',
-    body: 'List each subject with its weekly hours, how many times it meets per week, the room type it needs (Lecture or Lab) and how many sections to offer. Upload a CSV or type them in.',
+    body: 'List the classes you are offering, each with its section, units (contact hours a week), days (MTh, TF or WS) and time. A subject with lecture and laboratory gets one row for each part. Upload a CSV or type them in.',
     tab: 'subjects',
   },
   {
@@ -21,17 +21,17 @@ const STEPS: Array<{ title: string; body: string; tab: Parameters<Props['onGo']>
   },
   {
     title: 'Add your teachers',
-    body: 'For each teacher, list the subject codes they can handle, their preferred time (morning, afternoon or evening), their maximum weekly hours and any days they are unavailable.',
+    body: 'For each teacher, list the subjects they can handle, their preferred times by day (for example Mon/Thu 7:00 AM-12:00 PM), their target units, and whether they prefer the lecture or lab part of a subject.',
     tab: 'teachers',
   },
   {
-    title: 'Generate the schedule',
-    body: 'One click assigns every section a teacher, days, time and room. It respects preferred times, loads and room availability, and never double-books a teacher, room or block of students.',
+    title: 'Assign teachers',
+    body: 'One click gives every class a teacher, and a room where you left it blank. It follows preferred times and lec/lab preferences, fills teachers up to their target units, and never double-books a teacher or room.',
     tab: 'schedule',
   },
   {
     title: 'Resolve what is left, then download',
-    body: 'Anything the app could not settle is listed as a conflict with the reason. Click Fix to see the free slots that would work. When you are happy, download the PDF to print or route for approval.',
+    body: 'Anything the app could not settle is listed as a conflict with the reason. Click Fix to see which teachers are free. You can also overload or underload a teacher by hand. When you are happy, download the PDF to print or route for approval.',
     tab: 'schedule',
   },
 ];
@@ -54,9 +54,10 @@ export function WelcomeTab({ onDemo, onGo }: Props) {
         <div className="hero-text">
           <h2>Build your faculty teaching load in minutes, not weeks.</h2>
           <p>
-            Preparing teaching loads by hand means juggling subjects, rooms, teacher preferences and limits, and then
-            finding the clashes. This tool does the juggling for you. It proposes a complete schedule for every teacher,
-            points out only the problems that need your judgment, and gives you a ready-to-print PDF.
+            Preparing teaching loads by hand means matching every scheduled class with a teacher who can handle it, is
+            free at that time, prefers it, and still has room in their load. This tool does the matching for you. It
+            proposes a complete load for every teacher, points out only the problems that need your judgment, and gives
+            you a ready-to-print PDF.
           </p>
           <div className="toolbar">
             <button className="primary big" onClick={onDemo}>
@@ -66,11 +67,20 @@ export function WelcomeTab({ onDemo, onGo }: Props) {
               Start with my own data
             </button>
           </div>
-          <p className="muted small">
-            Everything stays in your browser. Nothing is uploaded to a server. Use <strong>Save config</strong> to keep a
-            copy of your work as a file.
-          </p>
         </div>
+      </div>
+
+      <div className="save-note" role="note">
+        <strong>Your work is saved only in this browser.</strong>
+        <p>
+          This app has no cloud storage or online database. What you enter is kept in this browser's local storage on
+          this computer only. It is lost if you clear your browsing data, use a private window, or switch to another
+          browser or computer, and no one else can see it.
+        </p>
+        <p>
+          <strong>To keep your work, click Save config</strong> (top right) to download a configuration file. Keep that
+          file somewhere safe and use <strong>Open config</strong> to load it again later or on another computer.
+        </p>
       </div>
 
       <h3 className="welcome-h">How to use</h3>
@@ -97,15 +107,15 @@ export function WelcomeTab({ onDemo, onGo }: Props) {
             Sheets.
           </li>
           <li>
-            Use the subject <strong>group</strong> (for example BSIT-1) so classes for the same block of students never
-            overlap.
+            Use the subject <strong>group</strong> (for example BSIT-1) to get a warning when classes for the same block of
+            students overlap.
           </li>
           <li>
             Classes you change by hand are locked. <strong>Regenerate</strong> keeps them and rebuilds the rest.
           </li>
           <li>
-            Your work autosaves in this browser. To move to another computer or keep a backup, use{' '}
-            <strong>Save config</strong> and <strong>Open config</strong>.
+            The target units guide the automatic assignment only. A teacher can end up overloaded or underloaded, and
+            both are flagged so you can decide.
           </li>
         </ul>
       </div>

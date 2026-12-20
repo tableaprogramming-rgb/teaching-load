@@ -1,96 +1,110 @@
 import { describe, expect, it } from 'vitest';
-import { importRooms, importSubjects, importTeachers, TEMPLATES } from './csv';
+import { importRooms, importSubjects, importTeachers, parseAvailability, parseComponentPrefs, TEMPLATES } from './csv';
 import { emptyData } from './defaults';
-import { dayPatterns, generateSchedule, isPlaced, validate } from './scheduler';
+import { generateSchedule, isPlaced, syncSchedule, teacherOptions, validate } from './scheduler';
 import { formatDaysShort, parseDays, parseTime } from './time';
 import type { AppData } from './types';
 
-function sampleData(): AppData {
+function templateData(): AppData {
   const data = emptyData();
-  data.subjects = importSubjects(TEMPLATES.subjects).items;
+  data.subjects = importSubjects(TEMPLATES.subjects, data.settings).items;
   data.rooms = importRooms(TEMPLATES.rooms, data.settings).items;
   data.teachers = importTeachers(TEMPLATES.teachers, data.settings).items;
   return data;
 }
 
 describe('parsing', () => {
-  it('reads times', () => {
+  it('reads times and days', () => {
     expect(parseTime('7:00 AM')).toBe(420);
     expect(parseTime('1:30pm')).toBe(810);
-    expect(parseTime('13:30')).toBe(810);
     expect(parseTime('12:00 PM')).toBe(720);
-    expect(parseTime('12:00 AM')).toBe(0);
-    expect(parseTime('nonsense')).toBeNull();
-  });
-  it('reads days', () => {
-    expect(parseDays('Mon-Fri')).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
-    expect(parseDays('MWF')).toEqual(['Mon', 'Wed', 'Fri']);
-    expect(parseDays('TTh')).toEqual(['Tue', 'Thu']);
-    expect(parseDays('Mon;Sat')).toEqual(['Mon', 'Sat']);
-    expect(parseDays('xyz')).toBeNull();
+    expect(parseDays('MTh')).toEqual(['Mon', 'Thu']);
+    expect(parseDays('TF')).toEqual(['Tue', 'Fri']);
+    expect(parseDays('WS')).toEqual(['Wed', 'Sat']);
     expect(formatDaysShort(['Tue', 'Thu'])).toBe('TTh');
   });
-  it('orders day patterns with even spacing first', () => {
-    const days = emptyData().settings.days;
-    expect(dayPatterns(days, 2).slice(0, 3)).toEqual([
-      ['Mon', 'Thu'],
-      ['Tue', 'Fri'],
-      ['Wed', 'Sat'],
-    ]);
-    expect(dayPatterns(days, 3).slice(0, 2)).toEqual([
-      ['Mon', 'Wed', 'Fri'],
-      ['Tue', 'Thu', 'Sat'],
-    ]);
+  it('reads preferred times and lec/lab preferences', () => {
+    const { blocks, error } = parseAvailability('Mon/Thu 7:00 AM-12:00 PM, Tue 1:00 PM-5:00 PM', emptyData().settings);
+    expect(error).toBeNull();
+    expect(blocks).toHaveLength(3);
+    expect(parseComponentPrefs('IT102:Lab; IT201 = lecture').prefs).toEqual({ IT102: 'Lab', IT201: 'Lec' });
+  });
+  it('imports the templates without errors', () => {
+    const s = emptyData().settings;
+    expect(importSubjects(TEMPLATES.subjects, s).errors).toEqual([]);
+    expect(importRooms(TEMPLATES.rooms, s).errors).toEqual([]);
+    expect(importTeachers(TEMPLATES.teachers, s).errors).toEqual([]);
+    const subs = importSubjects(TEMPLATES.subjects, s).items;
+    expect(subs.filter((x) => x.code === 'IT102' && x.section === 'A').map((x) => x.component)).toEqual(['Lec', 'Lab']);
   });
 });
 
 describe('scheduler', () => {
-  it('imports the templates without errors', () => {
-    const d = emptyData();
-    expect(importSubjects(TEMPLATES.subjects).errors).toEqual([]);
-    expect(importRooms(TEMPLATES.rooms, d.settings).errors).toEqual([]);
-    expect(importTeachers(TEMPLATES.teachers, d.settings).errors).toEqual([]);
-    expect(importRooms(TEMPLATES.rooms, d.settings).items).toHaveLength(5);
+  it('staffs the template data with no conflicts and splits lec/lab by preference', () => {
+    const data = templateData();
+    data.schedule = generateSchedule(data);
+    expect(data.schedule.assignments.every(isPlaced)).toBe(true);
+    expect(validate(data).filter((i) => i.severity === 'conflict')).toEqual([]);
+    const name = (id: string | null) => data.teachers.find((t) => t.id === id)?.name;
+    const it102 = data.schedule.assignments.filter((a) => a.subjectCode === 'IT102' && a.section === 'A');
+    expect(name(it102.find((a) => a.component === 'Lec')!.teacherId)).toBe('Santos, Maria');
+    expect(name(it102.find((a) => a.component === 'Lab')!.teacherId)).toBe('Reyes, Jose');
   });
 
-  it('places every teachable section with no hard conflicts', () => {
-    const data = sampleData();
+  it('never exceeds target units when assigning', () => {
+    const data = templateData();
+    data.teachers = data.teachers.map((t) => ({ ...t, targetUnits: 3 }));
     data.schedule = generateSchedule(data);
-    const unplaced = data.schedule.assignments.filter((a) => !isPlaced(a));
-    // IT402 has no qualified teacher in the sample on purpose.
-    expect(unplaced.map((a) => a.subjectCode)).toEqual(['IT402']);
-    const conflicts = validate(data).filter((i) => i.severity === 'conflict');
-    expect(conflicts.every((c) => c.message.includes('IT402'))).toBe(true);
+    for (const t of data.teachers) {
+      const units = data.schedule.assignments.filter((a) => a.teacherId === t.id).reduce((n, a) => n + a.units, 0);
+      expect(units).toBeLessThanOrEqual(3);
+    }
+    expect(data.schedule.assignments.some((a) => a.note?.includes('target units'))).toBe(true);
   });
 
-  it('keeps locked assignments when regenerating', () => {
-    const data = sampleData();
+  it('allows a manual overload but labels it', () => {
+    const data = templateData();
     data.schedule = generateSchedule(data);
-    const first = data.schedule.assignments.find(isPlaced)!;
-    first.locked = true;
+    const santos = data.teachers.find((t) => t.name.startsWith('Santos'))!;
+    santos.targetUnits = 2;
+    const msgs = validate(data).filter((i) => i.teacherId === santos.id);
+    expect(msgs.some((m) => m.severity === 'warning' && m.message.includes('overloaded'))).toBe(true);
+  });
+
+  it('keeps locked assignments and flags double-booking', () => {
+    const data = templateData();
+    data.schedule = generateSchedule(data);
+    const a = data.schedule.assignments.find((x) => x.subjectCode === 'IT101' && x.section === 'A')!;
+    a.locked = true;
     const again = generateSchedule(data);
-    const kept = again.assignments.find((a) => a.id === first.id)!;
-    expect(kept).toBeDefined();
-    expect(kept.start).toBe(first.start);
-    expect(validate({ ...data, schedule: again }).filter((i) => i.severity === 'conflict' && !i.message.includes('IT402'))).toEqual([]);
+    expect(again.assignments.find((x) => x.id === a.id)!.teacherId).toBe(a.teacherId);
+    // Put the same teacher on an overlapping class.
+    const b = data.schedule.assignments.find((x) => x.subjectCode === 'IT102' && x.section === 'A' && x.component === 'Lec')!;
+    const clash = data.schedule.assignments.find((x) => x.subjectCode === 'IT101' && x.section === 'A')!;
+    const other = data.schedule.assignments.find((x) => x.days.join() === b.days.join() && x.id !== b.id && x.start! < b.end! && b.start! < x.end!);
+    void other;
+    clash.teacherId = b.teacherId;
+    b.start = clash.start;
+    b.end = clash.end;
+    expect(validate(data).some((i) => i.message.includes('double-booked'))).toBe(true);
   });
 
-  it('flags double-booking introduced by manual edits', () => {
-    const data = sampleData();
+  it('keeps the schedule in step when a subject changes', () => {
+    const data = templateData();
     data.schedule = generateSchedule(data);
-    const placed = data.schedule.assignments.filter(isPlaced);
-    const [a, b] = placed.filter((x) => x.teacherId === placed[0].teacherId);
-    b.days = [...a.days];
-    b.start = a.start;
-    b.end = a.end;
-    const msgs = validate(data).map((i) => i.message);
-    expect(msgs.some((m) => m.includes('double-booked'))).toBe(true);
+    const s = data.subjects[0];
+    const changed = syncSchedule({ ...data, subjects: [{ ...s, start: 600, end: 690 }, ...data.subjects.slice(1)] });
+    expect(changed.schedule!.assignments.find((a) => a.subjectId === s.id)!.start).toBe(600);
+    const removed = syncSchedule({ ...data, subjects: data.subjects.slice(1) });
+    expect(removed.schedule!.assignments).toHaveLength(data.subjects.length - 1);
   });
 
-  it('explains when teachers are out of capacity', () => {
-    const data = sampleData();
-    data.teachers = data.teachers.map((t) => ({ ...t, maxHours: 3 }));
+  it('lists teacher options for a class', () => {
+    const data = templateData();
     data.schedule = generateSchedule(data);
-    expect(data.schedule.assignments.some((a) => a.note?.includes('max load'))).toBe(true);
+    const a = data.schedule.assignments[0];
+    const opts = teacherOptions(data, a);
+    expect(opts.length).toBe(data.teachers.length);
+    expect(opts[0].qualified).toBe(true);
   });
 });

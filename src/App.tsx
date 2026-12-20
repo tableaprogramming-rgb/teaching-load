@@ -1,0 +1,139 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { demoData, DEMO_COUNTS } from './demo';
+import { emptyData } from './defaults';
+import { clearStorage, configFromJson, configToJson, downloadText, loadFromStorage, pickTextFile, saveToStorage, slug } from './files';
+import { validate } from './scheduler';
+import type { AppData } from './types';
+import { ask, tell } from './dialog';
+import { RoomsTab } from './components/RoomsTab';
+import { ScheduleTab } from './components/ScheduleTab';
+import { SettingsTab } from './components/SettingsTab';
+import { SubjectsTab } from './components/SubjectsTab';
+import { TeachersTab } from './components/TeachersTab';
+import { WelcomeTab } from './components/WelcomeTab';
+
+type Tab = 'welcome' | 'subjects' | 'rooms' | 'teachers' | 'settings' | 'schedule';
+
+export default function App() {
+  const [data, setData] = useState<AppData>(() => loadFromStorage() ?? emptyData());
+  const [tab, setTab] = useState<Tab>(() =>
+    data.schedule ? 'schedule' : data.subjects.length || data.teachers.length ? 'subjects' : 'welcome',
+  );
+  const [savedAt, setSavedAt] = useState<Date | null>(null);
+  const first = useRef(true);
+
+  // Autosave to this browser (debounced).
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    const t = setTimeout(() => {
+      saveToStorage(data);
+      setSavedAt(new Date());
+    }, 400);
+    return () => clearTimeout(t);
+  }, [data]);
+
+  const update = (fn: (d: AppData) => AppData) => setData((d) => fn(d));
+  const issues = useMemo(() => validate(data), [data]);
+  const conflictCount = issues.filter((i) => i.severity === 'conflict').length;
+  const isEmpty = !data.subjects.length && !data.rooms.length && !data.teachers.length;
+
+  const replaceAll = async (next: AppData, message?: string) => {
+    if (!isEmpty && !(await ask(message ?? 'Replace everything currently loaded?', 'Replace'))) return;
+    setData(next);
+    setTab(next.schedule ? 'schedule' : 'subjects');
+  };
+
+  const loadDemo = () => replaceAll(demoData(), 'Load the demo data (100 records)? This replaces everything currently loaded.');
+
+  const saveConfig = () => {
+    const name = slug([data.settings.department, data.settings.term].filter(Boolean).join(' ') || 'teaching-load');
+    downloadText(configToJson(data), `${name}-config.json`, 'application/json');
+  };
+
+  const loadConfig = async () => {
+    const file = await pickTextFile('.json,application/json');
+    if (!file) return;
+    try {
+      await replaceAll(configFromJson(file.text), `Load "${file.name}"? This replaces everything currently loaded.`);
+    } catch (e) {
+      await tell((e as Error).message || 'Could not read that file.');
+    }
+  };
+
+  const tabs: Array<{ id: Tab; label: string; count?: number }> = [
+    { id: 'welcome', label: 'Welcome' },
+    { id: 'subjects', label: 'Subjects', count: data.subjects.length },
+    { id: 'rooms', label: 'Rooms', count: data.rooms.length },
+    { id: 'teachers', label: 'Teachers', count: data.teachers.length },
+    { id: 'settings', label: 'Settings' },
+    { id: 'schedule', label: 'Schedule' },
+  ];
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <span className="logo">TL</span>
+          <div>
+            <h1>Teaching Load Scheduler</h1>
+            <span className="muted small">
+              {[data.settings.department, data.settings.term].filter(Boolean).join(' · ') || 'Set the department and term in Settings'}
+            </span>
+          </div>
+        </div>
+        <div className="toolbar">
+          <span className="muted small autosave" title="Your work is kept in this browser. Save a config file to keep a copy or move to another computer.">
+            {savedAt ? `Saved in browser ${savedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Autosaves in this browser'}
+          </span>
+          <button
+            className="demo"
+            title={`${DEMO_COUNTS.subjects} subjects, ${DEMO_COUNTS.rooms} rooms and ${DEMO_COUNTS.teachers} teachers for a quick demo`}
+            onClick={loadDemo}
+          >
+            Load demo data
+          </button>
+          <button onClick={loadConfig}>Open config…</button>
+          <button className="primary" onClick={saveConfig}>
+            Save config
+          </button>
+          <button
+            className="danger-ghost"
+            onClick={async () => {
+              if (!(await ask('Start over? This clears everything in this browser. Save a config first if you want to keep it.', 'Start over'))) return;
+              clearStorage();
+              setData(emptyData());
+              setTab('welcome');
+            }}
+          >
+            New
+          </button>
+        </div>
+      </header>
+
+      <nav className="tabs">
+        {tabs.map((t) => (
+          <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)}>
+            {t.label}
+            {t.count !== undefined && <span className="count">{t.count}</span>}
+            {t.id === 'schedule' && data.schedule && conflictCount > 0 && <span className="count count-bad">{conflictCount}</span>}
+          </button>
+        ))}
+      </nav>
+
+      <main>
+        {tab === 'welcome' && <WelcomeTab onDemo={loadDemo} onGo={setTab} />}
+        {tab === 'subjects' && <SubjectsTab data={data} update={update} />}
+        {tab === 'rooms' && <RoomsTab data={data} update={update} />}
+        {tab === 'teachers' && <TeachersTab data={data} update={update} />}
+        {tab === 'settings' && <SettingsTab data={data} update={update} />}
+        {tab === 'schedule' && <ScheduleTab data={data} issues={issues} update={update} />}
+      </main>
+      <footer className="muted small">
+        Everything stays in your browser; nothing is uploaded. Use <strong>Save config</strong> to keep a copy.
+      </footer>
+    </div>
+  );
+}

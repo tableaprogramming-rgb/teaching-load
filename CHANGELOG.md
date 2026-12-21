@@ -2,6 +2,11 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. While the app is in early preview (0.x, tagged `alpha`), the middle number goes up for new features and the last for fixes. 1.0.0 will mark the first version a school uses for real.
 
+## 0.4.0-alpha — Feedback on GitHub
+
+- Send feedback button in the header, a "Help shape this app" section on the Welcome tab and a footer link, all opening a new GitHub issue.
+- GitHub issue forms for "Feedback or idea" and "Bug report", with guided questions (area of the app, steps, app version, browser).
+
 ## 0.3.0-alpha — Time periods
 
 - Settings has a list of time periods for the school day (add, rename, edit, remove, sort). They are the basis for subject times and teachers' preferred times.

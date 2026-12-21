@@ -2,7 +2,9 @@
 
 A browser-only app for a department chair to build a faculty teaching-load schedule.
 
-**Version 0.3.0-alpha** (early preview for feedback). See [CHANGELOG.md](CHANGELOG.md).
+**Version 0.4.0-alpha** (early preview for feedback). See [CHANGELOG.md](CHANGELOG.md).
+
+**Feedback and issues:** please [open an issue on GitHub](https://github.com/tableaprogramming-rgb/teaching-load/issues/new/choose) and pick *Feedback or idea* or *Bug report*. The app's **Send feedback** button opens the same page.
 
 ## How it works
 

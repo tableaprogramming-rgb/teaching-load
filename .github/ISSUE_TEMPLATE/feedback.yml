@@ -1,0 +1,47 @@
+name: Feedback or idea
+description: Tell us what works, what is missing, or what would help your school.
+title: "[Feedback]: "
+labels: ["feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying the Teaching Load Scheduler. Every suggestion is read.
+        Please don't include private information such as teachers' personal details.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of the app is this about?
+      options:
+        - Welcome / how to use
+        - Subjects
+        - Rooms
+        - Teachers
+        - Settings / time periods
+        - Schedule / assigning teachers
+        - PDF export
+        - Saving and opening config files
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: feedback
+    attributes:
+      label: Your feedback or idea
+      description: What would you like to see changed or added, and why would it help?
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do this today?
+      description: Optional. For example, a spreadsheet or a process your school follows.
+  - type: input
+    id: school
+    attributes:
+      label: School or department (optional)
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Shown at the bottom of the app and on the Welcome tab, e.g. 0.4.0-alpha.

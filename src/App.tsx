@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { demoData, DEMO_COUNTS } from './demo';
 import { emptyData } from './defaults';
-import { APP_VERSION } from './version';
+import { APP_VERSION, FEEDBACK_URL } from './version';
 import { clearStorage, configFromJson, configToJson, downloadText, loadFromStorage, pickTextFile, saveToStorage, slug } from './files';
 import { syncSchedule, validate } from './scheduler';
 import type { AppData } from './types';
@@ -90,6 +90,15 @@ export default function App() {
           <span className="muted small autosave" title="Your work is kept in this browser. Save a config file to keep a copy or move to another computer.">
             {savedAt ? `Saved in this browser only, ${savedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Saved in this browser only'}
           </span>
+          <a
+            className="button-link"
+            href={FEEDBACK_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Share feedback or report a problem on GitHub (needs a GitHub account)"
+          >
+            Send feedback
+          </a>
           <button
             className="demo"
             title={`${DEMO_COUNTS.subjects} subjects, ${DEMO_COUNTS.rooms} rooms and ${DEMO_COUNTS.teachers} teachers for a quick demo`}
@@ -135,7 +144,13 @@ export default function App() {
       </main>
       <footer className="muted small">
         Saved only in this browser. There is no cloud storage, so use <strong>Save config</strong> to download a copy of your work.
-        <span className="version"> · Version {APP_VERSION} (early preview for feedback)</span>
+        <span className="version">
+          {' '}
+          · Version {APP_VERSION} (early preview) ·{' '}
+          <a href={FEEDBACK_URL} target="_blank" rel="noopener noreferrer">
+            Send feedback or report an issue on GitHub
+          </a>
+        </span>
       </footer>
     </div>
   );

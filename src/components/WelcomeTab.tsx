@@ -1,4 +1,4 @@
-import { APP_VERSION } from '../version';
+import { APP_VERSION, FEEDBACK_URL, ISSUES_URL } from '../version';
 
 interface Props {
   onDemo: () => void;
@@ -123,6 +123,25 @@ export function WelcomeTab({ onDemo, onGo }: Props) {
             both are flagged so you can decide.
           </li>
         </ul>
+      </div>
+
+      <div className="feedback card">
+        <div>
+          <h3>Help shape this app</h3>
+          <p>
+            This is an early preview, and your feedback decides what comes next. Tell us what works, what is missing, or
+            what went wrong by opening an issue on GitHub. Pick <strong>Feedback or idea</strong> or{' '}
+            <strong>Bug report</strong> and fill in the short form. You need a free GitHub account to post.
+          </p>
+        </div>
+        <div className="toolbar">
+          <a className="button-link primary" href={FEEDBACK_URL} target="_blank" rel="noopener noreferrer">
+            Send feedback on GitHub
+          </a>
+          <a className="button-link" href={ISSUES_URL} target="_blank" rel="noopener noreferrer">
+            See open issues
+          </a>
+        </div>
       </div>
 
       <div className="credits card">

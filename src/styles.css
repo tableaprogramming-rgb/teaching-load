@@ -906,3 +906,37 @@ select.invalid {
   font-size: 12px;
   font-weight: 600;
 }
+
+a.button-link {
+  display: inline-block;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--text);
+  padding: 6px 12px;
+  border-radius: 6px;
+  text-decoration: none;
+}
+a.button-link:hover {
+  border-color: #c7cbd1;
+  background: #f9fafb;
+}
+a.button-link.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+a.button-link.primary:hover {
+  background: #1e3a8a;
+}
+.feedback.card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+.feedback.card p {
+  margin: 4px 0 0;
+  max-width: 720px;
+}

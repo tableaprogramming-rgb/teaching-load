@@ -40,6 +40,7 @@ const STEPS: Array<{ title: string; body: string; tab: Parameters<Props['onGo']>
 
 const LINKS = [
   { label: 'GitHub', href: 'https://github.com/tableaprogramming-rgb' },
+  { label: 'LinkedIn', href: 'https://www.linkedin.com/in/eric-magto/' },
   { label: 'CV', href: 'https://tableaprogramming-rgb.github.io/eric-cv/' },
   { label: 'Website', href: 'https://eric-magto.vercel.app/' },
 ];
